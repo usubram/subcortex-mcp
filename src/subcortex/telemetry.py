@@ -53,10 +53,13 @@ CREATE TABLE IF NOT EXISTS delegation_calls (
     net_cost_avoided_usd REAL,
     context_bloat INTEGER NOT NULL DEFAULT 0,
     cache_ttl_risk INTEGER NOT NULL DEFAULT 0,
+    degenerate_output INTEGER NOT NULL DEFAULT 0,
+    degenerate_reason TEXT,
     is_rework INTEGER NOT NULL DEFAULT 0,
     rework_reason TEXT,
     instruction_chars INTEGER NOT NULL DEFAULT 0,
     instruction_preview TEXT,
+    instruction_hash TEXT,
     output_format TEXT,
     file_specs_json TEXT NOT NULL DEFAULT '[]'
 );
@@ -101,11 +104,14 @@ CREATE INDEX IF NOT EXISTS idx_skips_reason_code ON delegation_skips(reason_code
 _MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("instruction_chars", "INTEGER NOT NULL DEFAULT 0"),
     ("instruction_preview", "TEXT"),
+    ("instruction_hash", "TEXT"),
     ("output_format", "TEXT"),
     ("cloud_reingestion_cost_usd", "REAL NOT NULL DEFAULT 0.0"),
     ("net_cost_avoided_usd", "REAL"),
     ("context_bloat", "INTEGER NOT NULL DEFAULT 0"),
     ("cache_ttl_risk", "INTEGER NOT NULL DEFAULT 0"),
+    ("degenerate_output", "INTEGER NOT NULL DEFAULT 0"),
+    ("degenerate_reason", "TEXT"),
     ("file_specs_json", "TEXT NOT NULL DEFAULT '[]'"),
 )
 
@@ -205,10 +211,12 @@ def _resolve_row_roi_and_flags(
     row: sqlite3.Row,
     *,
     cache_ttl_risk_seconds: float = 180.0,
-) -> tuple[float, float, bool, bool]:
-    """Resolve (cloud_reingestion_cost_usd, net_cost_avoided_usd, context_bloat, cache_ttl_risk).
+) -> tuple[float, float, bool, bool, bool, str | None]:
+    """Resolve (cloud_reingestion_cost_usd, net_cost_avoided_usd, context_bloat, cache_ttl_risk,
+    degenerate_output, degenerate_reason).
 
-    Handles both new rows (with persisted columns) and legacy rows seamlessly.
+    Always applies honest net ROI (zeroing avoided cloud credit on rework, context_bloat, or
+    degenerate_output) so both newly persisted and historical SQLite rows score consistently.
     """
     keys = row.keys()
     status = str(row["status"])
@@ -219,24 +227,21 @@ def _resolve_row_roi_and_flags(
     comp_tok = int(row["completion_tokens"] or 0)
     latency_ms = float(row["total_latency_ms"] or 0.0)
     task_tag = row["task_tag"]
+    output_format = row["output_format"] if "output_format" in keys else None
 
-    persisted_net = row["net_cost_avoided_usd"] if "net_cost_avoided_usd" in keys else None
-    if persisted_net is not None:
-        reingestion = float(row["cloud_reingestion_cost_usd"] or 0.0)
-        net_cost = float(persisted_net)
+    persisted_reing = (
+        float(row["cloud_reingestion_cost_usd"] or 0.0)
+        if "cloud_reingestion_cost_usd" in keys
+        else 0.0
+    )
+    if persisted_reing > 0.0:
+        reingestion = persisted_reing
+    elif status == "ok" and bytes_ret > 0:
+        returned_tokens = comp_tok if comp_tok > 0 else math.ceil(bytes_ret / 4.0)
+        pricing = _lookup_reference_pricing(row["reference_model"])
+        reingestion = pricing.estimate_input_cost(returned_tokens)
     else:
-        if status == "ok" and bytes_ret > 0:
-            returned_tokens = comp_tok if comp_tok > 0 else math.ceil(bytes_ret / 4.0)
-            pricing = _lookup_reference_pricing(row["reference_model"])
-            reingestion = pricing.estimate_input_cost(returned_tokens)
-        else:
-            reingestion = 0.0
-        if status == "ok" and not is_rework:
-            net_cost = gross_cost - reingestion
-        elif status == "ok" and is_rework:
-            net_cost = -reingestion
-        else:
-            net_cost = 0.0
+        reingestion = 0.0
 
     persisted_bloat = bool(row["context_bloat"]) if "context_bloat" in keys else False
     context_bloat = persisted_bloat or (
@@ -245,10 +250,35 @@ def _resolve_row_roi_and_flags(
         and bytes_ret > bytes_local
     )
 
+    persisted_deg = bool(row["degenerate_output"]) if "degenerate_output" in keys else False
+    persisted_deg_reason = row["degenerate_reason"] if "degenerate_reason" in keys else None
+    is_structured = (str(output_format or "").strip().lower() in {"json", "json_schema"})
+    if persisted_deg:
+        degenerate_output = True
+        degenerate_reason = persisted_deg_reason or "degenerate"
+    elif (
+        status == "ok"
+        and not is_structured
+        and 0 < comp_tok < 15
+        and 0 < bytes_ret < 40
+    ):
+        degenerate_output = True
+        degenerate_reason = "tiny_completion"
+    else:
+        degenerate_output = False
+        degenerate_reason = None
+
     persisted_ttl = bool(row["cache_ttl_risk"]) if "cache_ttl_risk" in keys else False
     cache_ttl_risk = persisted_ttl or (latency_ms > (cache_ttl_risk_seconds * 1000.0))
 
-    return reingestion, net_cost, context_bloat, cache_ttl_risk
+    if status != "ok":
+        net_cost = 0.0
+    elif is_rework or context_bloat or degenerate_output:
+        net_cost = -reingestion
+    else:
+        net_cost = gross_cost - reingestion
+
+    return reingestion, net_cost, context_bloat, cache_ttl_risk, degenerate_output, degenerate_reason
 
 
 def _classify_tag_verdict(
@@ -261,12 +291,15 @@ def _classify_tag_verdict(
     task_tag: str | None = None,
     bytes_read_locally: int = 0,
     bloat_calls: int = 0,
+    degenerate_calls: int = 0,
 ) -> str:
     """Heuristic verdict indicating how well a workload tag benefits from local delegation."""
     if calls == 0:
         return "insufficient_data"
     if success_rate is not None and success_rate < 0.7:
         return "unreliable"
+    if degenerate_calls > 0 and (degenerate_calls / calls) >= 0.35:
+        return "low_quality"
     if rework_rate is not None and rework_rate >= 0.35:
         return "high_rework"
     is_inspection = is_inspection_workload(task_tag, bytes_read_locally)
@@ -294,7 +327,14 @@ def _row_to_call_dict(row: sqlite3.Row) -> dict[str, Any]:
     is_rework = bool(row["is_rework"])
     status = str(row["status"])
     gross_cost = float(row["estimated_cost_usd"] or 0.0)
-    reingestion_cost, net_cost, context_bloat, cache_ttl_risk = _resolve_row_roi_and_flags(row)
+    (
+        reingestion_cost,
+        net_cost,
+        context_bloat,
+        cache_ttl_risk,
+        degenerate_output,
+        degenerate_reason,
+    ) = _resolve_row_roi_and_flags(row)
 
     keys = row.keys()
     instruction_chars = int(row["instruction_chars"] or 0) if "instruction_chars" in keys else 0
@@ -325,6 +365,8 @@ def _row_to_call_dict(row: sqlite3.Row) -> dict[str, Any]:
         "context_compression_ratio": compression,
         "context_bloat": context_bloat,
         "cache_ttl_risk": cache_ttl_risk,
+        "degenerate_output": degenerate_output,
+        "degenerate_reason": degenerate_reason,
         "files_count": int(row["files_count"] or 0),
         "files": files,
         "ttft_ms": _round_opt(row["ttft_ms"], 1),
@@ -393,13 +435,16 @@ class TelemetryStore:
         task_tag: str | None,
         files: list[str],
         file_specs: list[str] | None = None,
+        instruction_hash: str | None = None,
         window_seconds: int = 300,
         now: float | None = None,
     ) -> tuple[bool, str | None]:
         """Evaluate lightweight rework heuristics against recent calls in the lookback window.
 
-        Line-range aware: non-overlapping slices of the same file do not count as rework,
-        and retries following a pre-flight `context_overflow` fail-fast are not penalized.
+        Line-range & instruction-hash aware:
+        - Non-overlapping slices or distinct files sharing a task_tag do not count as rework.
+        - Prompt-only calls (no files) match by instruction_hash when available to detect repeated prompts.
+        - Retries following a pre-flight `context_overflow` fail-fast are not penalized.
         """
         if window_seconds <= 0:
             return False, None
@@ -409,11 +454,12 @@ class TelemetryStore:
         current_specs = list(file_specs) if file_specs else list(files)
         current_files = set(files)
         clean_tag = task_tag.strip() if task_tag else None
+        clean_hash = instruction_hash.strip() if isinstance(instruction_hash, str) and instruction_hash.strip() else None
 
         with self._lock:
             rows = self._conn.execute(
                 """
-                SELECT task_tag, files_json, file_specs_json, status, error_type
+                SELECT task_tag, files_json, file_specs_json, status, error_type, instruction_hash
                 FROM delegation_calls
                 WHERE created_at >= ? AND session_id = ?
                 ORDER BY created_at DESC
@@ -425,8 +471,9 @@ class TelemetryStore:
         if not rows:
             return False, None
 
-        same_tag_count = 0
+        same_tag_prompt_only_count = 0
         same_tag_recent_error = False
+        has_current_specs = bool(current_specs)
 
         for row in rows:
             if row["error_type"] == "context_overflow":
@@ -436,6 +483,7 @@ class TelemetryStore:
             prev_status = row["status"]
             prev_files = _parse_files_json(row["files_json"])
             prev_specs = _parse_files_json(row["file_specs_json"]) or prev_files
+            prev_hash = row["instruction_hash"]
 
             overlap = _specs_overlap(current_specs, prev_specs)
 
@@ -450,14 +498,21 @@ class TelemetryStore:
                     return True, "repeated_same_files"
                 return True, "overlapping_files"
 
-            if clean_tag and prev_tag == clean_tag:
-                same_tag_count += 1
-                if prev_status != "ok" and same_tag_count == 1:
-                    same_tag_recent_error = True
+            # Prompt-only calls (no files): match near-identical instruction_hash, or retry after error.
+            if not has_current_specs and not prev_specs:
+                if clean_hash and prev_hash and clean_hash == prev_hash:
+                    if prev_status != "ok":
+                        return True, "retry_after_error_same_task_tag"
+                    return True, "repeated_prompt"
+                if clean_tag and prev_tag == clean_tag:
+                    same_tag_prompt_only_count += 1
+                    if prev_status != "ok" and same_tag_prompt_only_count == 1:
+                        same_tag_recent_error = True
 
         if same_tag_recent_error:
             return True, "retry_after_error_same_task_tag"
-        if same_tag_count >= 2:
+        # Only fall back to repeated_task_tag when caller did not provide an instruction_hash.
+        if not clean_hash and same_tag_prompt_only_count >= 2:
             return True, "repeated_task_tag"
         return False, None
 
@@ -475,8 +530,10 @@ class TelemetryStore:
                     ttft_ms, total_latency_ms, load_duration_ms, tokens_per_sec, cold_start,
                     reference_model, estimated_cost_usd, cloud_reingestion_cost_usd,
                     net_cost_avoided_usd, context_bloat, cache_ttl_risk,
+                    degenerate_output, degenerate_reason,
                     is_rework, rework_reason,
-                    instruction_chars, instruction_preview, output_format, file_specs_json
+                    instruction_chars, instruction_preview, instruction_hash,
+                    output_format, file_specs_json
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?,
@@ -486,7 +543,9 @@ class TelemetryStore:
                     ?, ?, ?,
                     ?, ?, ?,
                     ?, ?,
-                    ?, ?, ?, ?
+                    ?, ?,
+                    ?, ?, ?,
+                    ?, ?
                 )
                 """,
                 (
@@ -518,10 +577,13 @@ class TelemetryStore:
                     record.net_cost_avoided_usd,
                     1 if record.context_bloat else 0,
                     1 if record.cache_ttl_risk else 0,
+                    1 if record.degenerate_output else 0,
+                    record.degenerate_reason,
                     1 if record.is_rework else 0,
                     record.rework_reason,
                     record.instruction_chars,
                     record.instruction_preview,
+                    record.instruction_hash,
                     record.output_format,
                     json.dumps(file_specs),
                 ),
@@ -597,10 +659,58 @@ class TelemetryStore:
                 """,
                 params,
             ).fetchall()
+            all_skip_rows = self._conn.execute(
+                f"""
+                SELECT session_id, reason_code, candidate_files_json
+                FROM delegation_skips
+                WHERE {where_sql}
+                """,
+                params,
+            ).fetchall()
+
+        by_session: dict[str, dict[str, Any]] = {}
+        prior_low_quality_skips = 0
+        total_escalated_files = 0
+        for sr in all_skip_rows:
+            sid = str(sr["session_id"])
+            rc = str(sr["reason_code"])
+            cfiles = _parse_files_json(sr["candidate_files_json"])
+            s_entry = by_session.setdefault(
+                sid,
+                {
+                    "skip_count": 0,
+                    "prior_low_quality_skips": 0,
+                    "escalated_files_count": 0,
+                    "reasons": set(),
+                },
+            )
+            s_entry["skip_count"] += 1
+            s_entry["reasons"].add(rc)
+            if rc == "prior_low_quality":
+                prior_low_quality_skips += 1
+                s_entry["prior_low_quality_skips"] += 1
+                esc_n = len(cfiles) if cfiles else 1
+                s_entry["escalated_files_count"] += esc_n
+                total_escalated_files += esc_n
+
+        by_session_clean = {
+            sid: {
+                "skip_count": v["skip_count"],
+                "prior_low_quality_skips": v["prior_low_quality_skips"],
+                "escalated_files_count": v["escalated_files_count"],
+                "reasons": sorted(v["reasons"]),
+            }
+            for sid, v in by_session.items()
+        }
 
         total_skips = sum(int(r["count"]) for r in by_reason_rows)
         return {
             "total_skips": total_skips,
+            "prior_low_quality_skips": prior_low_quality_skips,
+            "escalated_files_count": total_escalated_files,
+            "escalated_sessions": sum(
+                1 for v in by_session.values() if v["prior_low_quality_skips"] > 0
+            ),
             "by_reason": [
                 {
                     "reason_code": str(r["reason_code"]),
@@ -611,6 +721,7 @@ class TelemetryStore:
                 }
                 for r in by_reason_rows
             ],
+            "by_session": by_session_clean,
             "recent": [
                 {
                     "id": int(r["id"]),
@@ -810,6 +921,7 @@ class TelemetryStore:
         first_pass_ok = 0
         cold_calls = 0
         bloat_calls = 0
+        degenerate_calls = 0
         ttl_risk_calls = 0
         prompt_toks = 0
         comp_toks = 0
@@ -818,6 +930,8 @@ class TelemetryStore:
         files_read_count = 0
         cost_usd = 0.0
         reingestion_usd = 0.0
+        bloat_cost_usd = 0.0
+        degenerate_cost_usd = 0.0
         net_cost_usd = 0.0
         ok_latencies: list[float] = []
         ok_ttfts: list[float] = []
@@ -841,7 +955,7 @@ class TelemetryStore:
             ttft = float(r["ttft_ms"]) if r["ttft_ms"] is not None else None
             tps = float(r["tokens_per_sec"]) if r["tokens_per_sec"] is not None else None
             gross_c = float(r["estimated_cost_usd"] or 0.0)
-            reing_c, net_c, is_bloat, is_ttl = _resolve_row_roi_and_flags(r)
+            reing_c, net_c, is_bloat, is_ttl, is_deg, _ = _resolve_row_roi_and_flags(r)
 
             if st == "ok":
                 ok_calls += 1
@@ -857,12 +971,16 @@ class TelemetryStore:
 
             if is_rw:
                 rework_calls += 1
-            if st == "ok" and not is_rw:
+            if st == "ok" and not is_rw and not is_bloat and not is_deg:
                 first_pass_ok += 1
             if is_cold:
                 cold_calls += 1
             if is_bloat:
                 bloat_calls += 1
+                bloat_cost_usd += gross_c
+            if is_deg:
+                degenerate_calls += 1
+                degenerate_cost_usd += gross_c
             if is_ttl:
                 ttl_risk_calls += 1
 
@@ -930,6 +1048,7 @@ class TelemetryStore:
                     "failed_calls": 0,
                     "rework_calls": 0,
                     "bloat_calls": 0,
+                    "degenerate_calls": 0,
                     "prompt_tokens": 0,
                     "completion_tokens": 0,
                     "bytes_read_locally": 0,
@@ -950,6 +1069,8 @@ class TelemetryStore:
                 t_acc["rework_calls"] += 1
             if is_bloat:
                 t_acc["bloat_calls"] += 1
+            if is_deg:
+                t_acc["degenerate_calls"] += 1
             t_acc["prompt_tokens"] += p_tok
             t_acc["completion_tokens"] += c_tok
             t_acc["bytes_read_locally"] += b_loc
@@ -1015,6 +1136,7 @@ class TelemetryStore:
                     "failed_calls": t["failed_calls"],
                     "rework_calls": t["rework_calls"],
                     "bloat_calls": t["bloat_calls"],
+                    "degenerate_calls": t["degenerate_calls"],
                     "prompt_tokens": t["prompt_tokens"],
                     "completion_tokens": t["completion_tokens"],
                     "bytes_read_locally": t["bytes_read_locally"],
@@ -1033,9 +1155,14 @@ class TelemetryStore:
                         task_tag=t["tag"],
                         bytes_read_locally=t["bytes_read_locally"],
                         bloat_calls=t["bloat_calls"],
+                        degenerate_calls=t["degenerate_calls"],
                     ),
                 }
             )
+
+        esc_files_total = skips.get("escalated_files_count", 0)
+        q_denom = total_calls + esc_files_total
+        quality_adjusted_yield = round(first_pass_ok / q_denom, 4) if q_denom > 0 else None
 
         return {
             "period": (period or "daily").strip().lower(),
@@ -1053,8 +1180,10 @@ class TelemetryStore:
                 "rework_calls": rework_calls,
                 "rework_rate": round(rework_calls / total_calls, 4) if total_calls else None,
                 "first_pass_yield": round(first_pass_ok / total_calls, 4) if total_calls else None,
+                "quality_adjusted_yield": quality_adjusted_yield,
                 "cold_start_calls": cold_calls,
                 "bloat_calls": bloat_calls,
+                "degenerate_calls": degenerate_calls,
                 "cache_ttl_risk_calls": ttl_risk_calls,
                 "prompt_tokens": prompt_toks,
                 "completion_tokens": comp_toks,
@@ -1067,11 +1196,15 @@ class TelemetryStore:
                 "context_compression_ratio": compression,
                 "estimated_cloud_cost_avoided_usd": round(cost_usd, 6),
                 "cloud_reingestion_cost_usd": round(reingestion_usd, 6),
+                "bloat_cost_usd": round(bloat_cost_usd, 6),
+                "degenerate_cost_usd": round(degenerate_cost_usd, 6),
                 "net_cloud_cost_avoided_usd": round(net_cost_usd, 6),
                 "avg_latency_ms": _round_opt(_safe_mean(ok_latencies), 1),
                 "avg_ttft_ms": _round_opt(_safe_mean(ok_ttfts), 1),
                 "avg_tokens_per_sec": _round_opt(_safe_mean(ok_tps), 2),
                 "total_skips": skips["total_skips"],
+                "escalated_sessions": skips.get("escalated_sessions", 0),
+                "escalated_files_count": esc_files_total,
             },
             "by_model": by_model_list,
             "by_task_tag": by_tag_list,
@@ -1209,6 +1342,7 @@ class TelemetryStore:
         first_pass_ok = 0
         cold_start_calls = 0
         bloat_calls = 0
+        degenerate_calls = 0
         cache_ttl_risk_calls = 0
         calls_with_files = 0
         prompt_tokens = 0
@@ -1218,6 +1352,8 @@ class TelemetryStore:
         files_read_count = 0
         gross_cost_usd = 0.0
         rework_cost_usd = 0.0
+        bloat_cost_usd = 0.0
+        degenerate_cost_usd = 0.0
         cloud_reingestion_cost_usd = 0.0
         net_cost_usd = 0.0
         total_latency_ms = 0.0
@@ -1296,8 +1432,8 @@ class TelemetryStore:
             load_ms = float(r["load_duration_ms"]) if r["load_duration_ms"] is not None else None
             tps = float(r["tokens_per_sec"]) if r["tokens_per_sec"] is not None else None
             cost = float(r["estimated_cost_usd"] or 0.0)
-            is_first_pass = st == "ok" and not is_rw
-            reing_c, net_c, is_bloat, is_ttl = _resolve_row_roi_and_flags(r)
+            reing_c, net_c, is_bloat, is_ttl, is_deg, _ = _resolve_row_roi_and_flags(r)
+            is_first_pass = st == "ok" and not is_rw and not is_bloat and not is_deg
 
             unique_sessions.add(sid)
             dt = datetime.fromtimestamp(created, tz=timezone.utc)
@@ -1352,6 +1488,10 @@ class TelemetryStore:
                 cold_start_calls += 1
             if is_bloat:
                 bloat_calls += 1
+                bloat_cost_usd += cost
+            if is_deg:
+                degenerate_calls += 1
+                degenerate_cost_usd += cost
             if is_ttl:
                 cache_ttl_risk_calls += 1
             if f_cnt > 0:
@@ -1455,6 +1595,7 @@ class TelemetryStore:
                     "rework_calls": 0,
                     "first_pass_ok": 0,
                     "bloat_calls": 0,
+                    "degenerate_calls": 0,
                     "cache_ttl_risk_calls": 0,
                     "files_read_count": 0,
                     "prompt_tokens": 0,
@@ -1479,6 +1620,8 @@ class TelemetryStore:
                 t_acc["first_pass_ok"] += 1
             if is_bloat:
                 t_acc["bloat_calls"] += 1
+            if is_deg:
+                t_acc["degenerate_calls"] += 1
             if is_ttl:
                 t_acc["cache_ttl_risk_calls"] += 1
             t_acc["files_read_count"] += f_cnt
@@ -1501,6 +1644,9 @@ class TelemetryStore:
                     "ok_calls": 0,
                     "failed_calls": 0,
                     "rework_calls": 0,
+                    "first_pass_ok": 0,
+                    "bloat_calls": 0,
+                    "degenerate_calls": 0,
                     "prompt_tokens": 0,
                     "completion_tokens": 0,
                     "bytes_read_locally": 0,
@@ -1521,6 +1667,12 @@ class TelemetryStore:
                 s_acc["failed_calls"] += 1
             if is_rw:
                 s_acc["rework_calls"] += 1
+            if is_first_pass:
+                s_acc["first_pass_ok"] += 1
+            if is_bloat:
+                s_acc["bloat_calls"] += 1
+            if is_deg:
+                s_acc["degenerate_calls"] += 1
             s_acc["prompt_tokens"] += p_tok
             s_acc["completion_tokens"] += c_tok
             s_acc["bytes_read_locally"] += b_loc
@@ -1645,6 +1797,7 @@ class TelemetryStore:
                     "failed_calls": t["failed_calls"],
                     "rework_calls": t["rework_calls"],
                     "bloat_calls": t["bloat_calls"],
+                    "degenerate_calls": t["degenerate_calls"],
                     "cache_ttl_risk_calls": t["cache_ttl_risk_calls"],
                     "success_rate": sr,
                     "rework_rate": rw,
@@ -1670,15 +1823,28 @@ class TelemetryStore:
                         task_tag=t["task_tag"],
                         bytes_read_locally=b_loc,
                         bloat_calls=t["bloat_calls"],
+                        degenerate_calls=t["degenerate_calls"],
                     ),
                 }
             )
 
-        # Finalize sessions
+        skips = self.get_skips_summary(
+            period=norm_period,
+            session_id=session_id,
+            task_tag=task_tag,
+            now=now_ts,
+        )
+        skips_by_session = skips.get("by_session") or {}
+
+        # Finalize sessions (with per-session skip / escalation attribution)
         sessions_list: list[dict[str, Any]] = []
         for s in sorted(by_session_acc.values(), key=lambda x: x["last_call_at"], reverse=True)[:50]:
             b_loc = s["bytes_read_locally"]
             b_ret = s["bytes_returned_to_cloud"]
+            s_skip = skips_by_session.get(s["session_id"]) or {}
+            plq_skips = int(s_skip.get("prior_low_quality_skips", 0))
+            esc_files = int(s_skip.get("escalated_files_count", 0))
+            s_denom = s["calls"] + esc_files
             sessions_list.append(
                 {
                     "session_id": s["session_id"],
@@ -1691,6 +1857,15 @@ class TelemetryStore:
                     "ok_calls": s["ok_calls"],
                     "failed_calls": s["failed_calls"],
                     "rework_calls": s["rework_calls"],
+                    "bloat_calls": s["bloat_calls"],
+                    "degenerate_calls": s["degenerate_calls"],
+                    "first_pass_yield": round(s["first_pass_ok"] / s["calls"], 4) if s["calls"] else None,
+                    "quality_adjusted_yield": round(s["first_pass_ok"] / s_denom, 4) if s_denom else None,
+                    "skip_count": int(s_skip.get("skip_count", 0)),
+                    "prior_low_quality_skips": plq_skips,
+                    "escalated_files_count": esc_files,
+                    "session_escalated": plq_skips > 0,
+                    "skip_reasons": list(s_skip.get("reasons") or []),
                     "total_tokens": s["prompt_tokens"] + s["completion_tokens"],
                     "bytes_read_locally": b_loc,
                     "bytes_returned_to_cloud": b_ret,
@@ -1732,12 +1907,9 @@ class TelemetryStore:
             if (bytes_read_locally > 0 and bytes_returned_to_cloud > 0)
             else None
         )
-        skips = self.get_skips_summary(
-            period=norm_period,
-            session_id=session_id,
-            task_tag=task_tag,
-            now=now_ts,
-        )
+        esc_files_total = skips.get("escalated_files_count", 0)
+        q_denom = total_calls + esc_files_total
+        quality_adjusted_yield = round(first_pass_ok / q_denom, 4) if q_denom > 0 else None
 
         return {
             "period": norm_period,
@@ -1760,11 +1932,15 @@ class TelemetryStore:
                 "rework_rate": round(rework_calls / total_calls, 4) if total_calls else None,
                 "first_pass_ok_calls": first_pass_ok,
                 "first_pass_yield": round(first_pass_ok / total_calls, 4) if total_calls else None,
+                "quality_adjusted_yield": quality_adjusted_yield,
                 "cold_start_calls": cold_start_calls,
                 "cold_start_rate": round(cold_start_calls / total_calls, 4) if total_calls else None,
                 "bloat_calls": bloat_calls,
+                "degenerate_calls": degenerate_calls,
                 "cache_ttl_risk_calls": cache_ttl_risk_calls,
                 "total_skips": skips["total_skips"],
+                "escalated_sessions": skips.get("escalated_sessions", 0),
+                "escalated_files_count": esc_files_total,
                 "total_load_duration_ms": round(total_load_ms, 1),
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
@@ -1779,6 +1955,8 @@ class TelemetryStore:
                 "context_compression_ratio": compression,
                 "gross_cost_avoided_usd": round(gross_cost_usd, 6),
                 "rework_cost_usd": round(rework_cost_usd, 6),
+                "bloat_cost_usd": round(bloat_cost_usd, 6),
+                "degenerate_cost_usd": round(degenerate_cost_usd, 6),
                 "cloud_reingestion_cost_usd": round(cloud_reingestion_cost_usd, 6),
                 "net_cost_avoided_usd": round(net_cost_usd, 6),
                 "avg_cost_saved_per_call_usd": round(net_cost_usd / total_calls, 6)
@@ -1952,6 +2130,7 @@ class TelemetryStore:
                     SUM(CASE WHEN is_rework = 1 THEN 1 ELSE 0 END) AS rework_calls,
                     SUM(CASE WHEN cold_start = 1 THEN 1 ELSE 0 END) AS cold_starts,
                     SUM(CASE WHEN context_bloat = 1 THEN 1 ELSE 0 END) AS bloat_calls,
+                    SUM(CASE WHEN degenerate_output = 1 THEN 1 ELSE 0 END) AS degenerate_calls,
                     SUM(CASE WHEN cache_ttl_risk = 1 THEN 1 ELSE 0 END) AS cache_ttl_risk_calls,
                     COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
                     COALESCE(SUM(completion_tokens), 0) AS completion_tokens,

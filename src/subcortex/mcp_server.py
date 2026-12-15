@@ -134,6 +134,14 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                         "(1024) when omitted and is capped at SUBCORTEX_MAX_OUTPUT_TOKENS (4096)."
                     ),
                 },
+                "include_line_numbers": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": (
+                        "Prefix injected file_paths lines with 1-based file line numbers (default true) "
+                        "so local models cite accurate line ranges. Set false for raw text/config transforms."
+                    ),
+                },
             },
             "additionalProperties": False,
         },
@@ -385,6 +393,7 @@ class MCPProtocolHandler:
                     task_tag=arguments.get("task_tag"),
                     temperature=arguments.get("temperature"),
                     max_tokens=arguments.get("max_tokens"),
+                    include_line_numbers=arguments.get("include_line_numbers", True),
                 )
                 meta = {
                     "model": payload.get("model"),

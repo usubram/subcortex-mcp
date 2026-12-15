@@ -49,8 +49,17 @@ class FileSandboxTests(unittest.TestCase):
 
         prompt = build_prompt_with_files("Summarize errors", res, output_format="json")
         self.assertIn("app.py (lines 2-4)", prompt)
-        self.assertIn("ERROR alpha", prompt)
+        self.assertIn("  2 | line2", prompt)
+        self.assertIn("  3 | line3", prompt)
+        self.assertIn("  4 | line4", prompt)
+        self.assertIn("  1 | ERROR alpha", prompt)
         self.assertIn("Return valid JSON only", prompt)
+
+        raw_prompt = build_prompt_with_files(
+            "Transform text", res, include_line_numbers=False
+        )
+        self.assertIn("line2\nline3\nline4", raw_prompt)
+        self.assertNotIn("  2 | line2", raw_prompt)
 
     def test_glob_expansion_and_cap(self) -> None:
         res = load_files_from_specs(

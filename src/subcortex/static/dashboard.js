@@ -757,6 +757,7 @@
     const verdictBadge = (v) => {
       if (v === "high_roi") return '<span class="badge badge-green">High ROI</span>';
       if (v === "context_bloat") return '<span class="badge badge-rose">Context Bloat</span>';
+      if (v === "low_quality") return '<span class="badge badge-rose">Low Quality</span>';
       if (v === "low_roi") return '<span class="badge badge-amber">Low ROI</span>';
       if (v === "high_rework") return '<span class="badge badge-amber">High Rework</span>';
       if (v === "unreliable") return '<span class="badge badge-rose">Unreliable</span>';
@@ -981,6 +982,7 @@
 
           if (c.is_rework) flags.push('<span class="badge badge-amber">Rework</span>');
           if (c.context_bloat) flags.push('<span class="badge badge-rose">Bloat</span>');
+          if (c.degenerate_output) flags.push('<span class="badge badge-rose">Degenerate</span>');
           if (c.cache_ttl_risk) flags.push('<span class="badge badge-amber">TTL Risk</span>');
           if (c.cold_start) flags.push('<span class="badge badge-indigo">Cold</span>');
 
@@ -1057,9 +1059,14 @@
           .slice(0, 3)
           .map((t) => `<span class="badge badge-muted">${esc(t)}</span>`)
           .join(" ");
+        const escBadge = s.session_escalated
+          ? ` <span class="badge badge-rose" title="prior_low_quality skip escalated ${fmtInt(
+              s.escalated_files_count
+            )} file(s)">Escalated (${fmtInt(s.escalated_files_count)})</span>`
+          : "";
         return `
           <tr>
-            <td class="mono" title="${esc(s.session_id)}">${esc(s.session_id.slice(0, 12))}…</td>
+            <td class="mono" title="${esc(s.session_id)}">${esc(s.session_id.slice(0, 12))}…${escBadge}</td>
             <td class="mono">${esc(fmtTimeShort(s.last_call_at))}</td>
             <td class="num">${fmtMs(s.duration_seconds * 1000)}</td>
             <td class="num">${fmtInt(s.calls)} <span class="muted">(${fmtInt(s.ok_calls)} ok)</span></td>
@@ -1140,7 +1147,11 @@
               : "—";
             return `
               <tr>
-                <td class="mono">${esc(m.name)}</td>
+                <td class="mono">${esc(m.name)}${
+                  m.capability_tier && m.capability_tier !== "unknown"
+                    ? ` <span class="badge badge-muted">${esc(m.capability_tier)}</span>`
+                    : ""
+                }</td>
                 <td>${badge}</td>
                 <td class="mono">${esc(m.parameter_size || "—")}</td>
                 <td class="mono">${esc(m.quantization || "—")}</td>
@@ -1225,6 +1236,7 @@
     );
     if (d.is_rework) flags.push(`<span class="badge badge-amber">Rework: ${esc(d.rework_reason || "yes")}</span>`);
     if (d.context_bloat) flags.push('<span class="badge badge-rose">Context Bloat</span>');
+    if (d.degenerate_output) flags.push(`<span class="badge badge-rose">Degenerate: ${esc(d.degenerate_reason || "yes")}</span>`);
     if (d.cache_ttl_risk) flags.push('<span class="badge badge-amber">Cache TTL Risk</span>');
     if (d.cold_start) flags.push('<span class="badge badge-indigo">Cold Start</span>');
     if (d.output_format) flags.push(`<span class="badge badge-blue">Format: ${esc(d.output_format)}</span>`);

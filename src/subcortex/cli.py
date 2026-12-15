@@ -56,12 +56,16 @@ def _print_stats_table(stats: dict[str, Any]) -> None:
         if summary.get("first_pass_yield") is not None
         else "n/a"
     )
+    q_yield = (
+        f"{summary['quality_adjusted_yield'] * 100:.1f}%"
+        if summary.get("quality_adjusted_yield") is not None
+        else "n/a"
+    )
     print(f"Calls        : {total} total ({ok} ok, {errs} error, {tos} timeout | success {sr})")
     print(
-        f"Quality      : first-pass {fpy}, {summary['rework_calls']} rework ({rw}), "
-        f"{summary['cold_start_calls']} cold starts, "
-        f"{summary.get('bloat_calls', 0)} bloat, "
-        f"{summary.get('cache_ttl_risk_calls', 0)} ttl-risk"
+        f"Quality      : first-pass {fpy} (adj {q_yield}), {summary['rework_calls']} rework ({rw}), "
+        f"{summary.get('bloat_calls', 0)} bloat, {summary.get('degenerate_calls', 0)} degen, "
+        f"{summary['cold_start_calls']} cold, {summary.get('cache_ttl_risk_calls', 0)} ttl-risk"
     )
     print(
         f"Tokens       : {summary['total_tokens']:,} total "
@@ -169,7 +173,7 @@ def _print_capabilities(caps: dict[str, Any]) -> None:
     if models:
         print("\nModels:")
         print(
-            f"  {'Name':<26} {'State':<6} {'Params':<7} {'Quant':<8} {'EffCtx':>7} {'GPU%':>6} {'Tok/s':>7}"
+            f"  {'Name':<24} {'State':<5} {'Tier':<7} {'Params':<7} {'Quant':<7} {'EffCtx':>7} {'GPU%':>5} {'Tok/s':>6}"
         )
         for m in models:
             perf = m.get("observed_performance") or {}
@@ -181,10 +185,11 @@ def _print_capabilities(caps: dict[str, Any]) -> None:
             eff_ctx = m.get("effective_context_length") or m.get("context_window")
             ctx_s = str(eff_ctx) if eff_ctx else "-"
             gpu_s = f"{m['gpu_offload_pct']:.0f}%" if m.get("gpu_offload_pct") is not None else "-"
+            tier_s = str(m.get("capability_tier") or "-")
             print(
-                f"  {m['name'][:26]:<26} {m['state']:<6} "
+                f"  {m['name'][:24]:<24} {m['state']:<5} {tier_s:<7} "
                 f"{(m.get('parameter_size') or '-'):<7} "
-                f"{(m.get('quantization') or '-'):<8} {ctx_s:>7} {gpu_s:>6} {tps_s:>7}"
+                f"{(m.get('quantization') or '-'):<7} {ctx_s:>7} {gpu_s:>5} {tps_s:>6}"
             )
     else:
         print("\nNo models discovered.")

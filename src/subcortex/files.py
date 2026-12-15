@@ -327,16 +327,36 @@ def load_files_from_specs(
     return result
 
 
+def _format_numbered_lines(content: str, start_line: int | None) -> str:
+    """Prefix each line with its 1-based file line number so local models cite accurate lines."""
+    if not content:
+        return ""
+    eff_start = start_line or 1
+    lines = content.splitlines()
+    end_line_no = eff_start + len(lines) - 1
+    width = max(3, len(str(end_line_no)))
+    return "\n".join(
+        f"{line_no:>{width}} | {line}" for line_no, line in enumerate(lines, start=eff_start)
+    )
+
+
 def build_prompt_with_files(
     instruction: str,
     loaded: LoadedFilesResult,
     output_format: str | dict[str, Any] | None = None,
+    *,
+    include_line_numbers: bool = True,
 ) -> str:
     """Assemble the user prompt combining instruction, pass-by-reference file contents, and format notes."""
     parts: list[str] = []
 
     if loaded.chunks:
-        parts.append("## Local File Context (read directly from disk by subcortex)")
+        if include_line_numbers:
+            parts.append(
+                "## Local File Context (read directly from disk by subcortex; lines prefixed with 1-based line numbers)"
+            )
+        else:
+            parts.append("## Local File Context (read directly from disk by subcortex)")
         for chunk in loaded.chunks:
             if chunk.start_line is not None or chunk.end_line is not None:
                 start = chunk.start_line or 1
@@ -346,7 +366,12 @@ def build_prompt_with_files(
                 header = f"### File: {chunk.display_path}"
             if chunk.truncated:
                 header += " [TRUNCATED]"
-            parts.append(f"{header}\n```\n{chunk.content}\n```")
+            body = (
+                _format_numbered_lines(chunk.content, chunk.start_line)
+                if include_line_numbers
+                else chunk.content
+            )
+            parts.append(f"{header}\n```\n{body}\n```")
 
     parts.append(f"## Task\n{instruction}")
 

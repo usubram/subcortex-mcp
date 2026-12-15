@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -26,6 +28,77 @@ GENERATION_TASK_TAGS: frozenset[str] = frozenset(
         "format_convert",
     }
 )
+
+
+_PARAM_SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([bmBM])\s*$")
+_REFUSAL_PREFIXES: tuple[str, ...] = (
+    "i cannot",
+    "i can't",
+    "i am unable to",
+    "i'm unable to",
+    "i'm sorry, i",
+    "sorry, i cannot",
+    "sorry, i can't",
+    "as an ai",
+)
+
+
+def parse_parameter_size_billions(raw: str | None) -> float | None:
+    """Parse parameter size strings like '7.6B', '32B', or '800M' into billions."""
+    if not raw or not isinstance(raw, str):
+        return None
+    m = _PARAM_SIZE_RE.match(raw)
+    if not m:
+        return None
+    value = float(m.group(1))
+    unit = m.group(2).lower()
+    if unit == "m":
+        return round(value / 1000.0, 3)
+    return round(value, 3)
+
+
+def classify_capability_tier(
+    parameter_size: str | None,
+    effective_context_length: int | None,
+) -> str:
+    """Classify local model into 'small', 'medium', 'large', or 'unknown' by size & effective ctx."""
+    param_b = parse_parameter_size_billions(parameter_size)
+    if param_b is None:
+        return "unknown"
+    if param_b >= 24.0 and (effective_context_length is None or effective_context_length >= 32768):
+        return "large"
+    if param_b >= 14.0 and (effective_context_length is None or effective_context_length >= 16384):
+        return "medium"
+    return "small"
+
+
+def compute_instruction_hash(instruction: str) -> str:
+    """Return a short stable hash of whitespace/case-normalized instruction text."""
+    normalized = " ".join((instruction or "").strip().lower().split())
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
+
+
+def detect_degenerate_output(
+    content: str,
+    completion_tokens: int,
+    output_format: str | dict[str, Any] | None = None,
+) -> tuple[bool, str | None]:
+    """Flag empty, tiny non-structured, or short refusal completions as degenerate."""
+    stripped = (content or "").strip()
+    if not stripped:
+        return True, "empty_response"
+    is_structured = isinstance(output_format, dict) or (
+        isinstance(output_format, str)
+        and output_format.strip().lower() in {"json", "json_schema"}
+    )
+    byte_len = len(stripped.encode("utf-8"))
+    lowered = stripped.lower()
+    if not is_structured and completion_tokens < 25:
+        if any(lowered.startswith(prefix) for prefix in _REFUSAL_PREFIXES):
+            return True, "refusal_stub"
+    if not is_structured and completion_tokens < 15 and byte_len < 40:
+        return True, "tiny_completion"
+    return False, None
 
 
 def is_inspection_workload(task_tag: str | None, bytes_read_locally: int) -> bool:
@@ -203,6 +276,8 @@ class ModelInfo:
     def to_dict(self, perf: ModelPerformance | None = None) -> dict[str, Any]:
         eff_ctx = self.effective_context_length or self.context_window
         trained_ctx = self.trained_context_length or self.context_window
+        param_b = parse_parameter_size_billions(self.parameter_size)
+        tier = classify_capability_tier(self.parameter_size, eff_ctx)
         cpu_ram_mb: float | None = None
         if self.loaded_size_bytes is not None and self.vram_bytes is not None:
             cpu_bytes = max(0, self.loaded_size_bytes - self.vram_bytes)
@@ -212,6 +287,8 @@ class ModelInfo:
             "state": self.state,
             "loaded": self.loaded,
             "parameter_size": self.parameter_size,
+            "parameter_size_b": param_b,
+            "capability_tier": tier,
             "quantization": self.quantization,
             "context_window": eff_ctx,
             "trained_context_length": trained_ctx,
@@ -392,10 +469,13 @@ class DelegationRecord:
     net_cost_avoided_usd: float | None = None
     context_bloat: bool = False
     cache_ttl_risk: bool = False
+    degenerate_output: bool = False
+    degenerate_reason: str | None = None
     is_rework: bool = False
     rework_reason: str | None = None
     instruction_chars: int = 0
     instruction_preview: str | None = None
+    instruction_hash: str | None = None
     output_format: str | None = None
     file_specs: list[str] = field(default_factory=list)
 

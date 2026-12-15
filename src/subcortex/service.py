@@ -26,6 +26,8 @@ from subcortex.models import (
     ModelInfo,
     ModelNotFoundError,
     SubcortexError,
+    compute_instruction_hash,
+    detect_degenerate_output,
     is_inspection_workload,
 )
 from subcortex.telemetry import TelemetryStore
@@ -209,6 +211,7 @@ class SubcortexService:
         task_tag: str | None = None,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        include_line_numbers: bool = True,
     ) -> dict[str, Any]:
         """Execute a generic local LLM delegation call with pass-by-reference file reading and telemetry."""
         if not isinstance(instruction, str) or not instruction.strip():
@@ -219,6 +222,7 @@ class SubcortexService:
         clean_tag = task_tag.strip() if isinstance(task_tag, str) and task_tag.strip() else None
         instruction_clean = instruction.strip()
         instruction_chars = len(instruction_clean)
+        instruction_hash = compute_instruction_hash(instruction_clean)
         collapsed = " ".join(instruction_clean.split())
         instruction_preview = (collapsed[:177] + "...") if len(collapsed) > 180 else collapsed
         if isinstance(output_format, dict):
@@ -244,12 +248,13 @@ class SubcortexService:
             max_glob_files=self.config.max_glob_files,
         )
 
-        # 2. Check rework heuristics before executing (line-range aware)
+        # 2. Check rework heuristics before executing (line-range & instruction-hash aware)
         is_rework, rework_reason = self.telemetry.detect_rework(
             session_id=self.session_id,
             task_tag=clean_tag,
             files=loaded_files.canonical_paths,
             file_specs=loaded_files.canonical_file_specs,
+            instruction_hash=instruction_hash,
             window_seconds=self.config.rework_window_seconds,
             now=now_epoch,
         )
@@ -283,6 +288,7 @@ class SubcortexService:
                 instruction.strip(),
                 loaded_files,
                 output_format=output_format,
+                include_line_numbers=bool(include_line_numbers),
             )
             messages.append({"role": "user", "content": user_prompt})
 
@@ -372,10 +378,13 @@ class SubcortexService:
                     net_cost_avoided_usd=0.0,
                     context_bloat=False,
                     cache_ttl_risk=(elapsed_ms / 1000.0) > self.config.cache_ttl_risk_seconds,
+                    degenerate_output=False,
+                    degenerate_reason=None,
                     is_rework=is_rework,
                     rework_reason=rework_reason,
                     instruction_chars=instruction_chars,
                     instruction_preview=instruction_preview,
+                    instruction_hash=instruction_hash,
                     output_format=output_format_label,
                     file_specs=loaded_files.canonical_file_specs,
                 )
@@ -390,11 +399,6 @@ class SubcortexService:
             else (math.ceil(bytes_returned / 4.0) if bytes_returned > 0 else 0)
         )
         cloud_reingestion_cost = ref_pricing.estimate_input_cost(returned_tokens)
-        net_cost_avoided = (
-            (estimated_cost - cloud_reingestion_cost)
-            if not is_rework
-            else -cloud_reingestion_cost
-        )
 
         compression = (
             round(loaded_files.total_bytes / bytes_returned, 2)
@@ -409,8 +413,25 @@ class SubcortexService:
             warnings.append(
                 f"Context bloat detected: returned {bytes_returned} bytes vs "
                 f"{loaded_files.total_bytes} bytes read locally (compression {compression}x). "
-                "Pass a tighter max_tokens budget or request structured output."
+                "Avoided-cost credit zeroed; pass a tighter max_tokens budget or structured output."
             )
+
+        degenerate_output, degenerate_reason = detect_degenerate_output(
+            result.content,
+            result.completion_tokens,
+            output_format=output_format,
+        )
+        if degenerate_output:
+            warnings.append(
+                f"Degenerate output detected ({degenerate_reason}: {result.completion_tokens} tokens, "
+                f"{bytes_returned} bytes). Avoided-cost credit zeroed."
+            )
+
+        # Honest net savings: zero avoided cloud credit on rework, bloated, or degenerate outputs.
+        if is_rework or context_bloat or degenerate_output:
+            net_cost_avoided = -cloud_reingestion_cost
+        else:
+            net_cost_avoided = estimated_cost - cloud_reingestion_cost
 
         cache_ttl_risk = (result.total_latency_ms / 1000.0) > self.config.cache_ttl_risk_seconds
         if cache_ttl_risk:
@@ -450,10 +471,13 @@ class SubcortexService:
                 net_cost_avoided_usd=net_cost_avoided,
                 context_bloat=context_bloat,
                 cache_ttl_risk=cache_ttl_risk,
+                degenerate_output=degenerate_output,
+                degenerate_reason=degenerate_reason,
                 is_rework=is_rework,
                 rework_reason=rework_reason,
                 instruction_chars=instruction_chars,
                 instruction_preview=instruction_preview,
+                instruction_hash=instruction_hash,
                 output_format=output_format_label,
                 file_specs=loaded_files.canonical_file_specs,
             )
@@ -504,6 +528,8 @@ class SubcortexService:
                 "rework_reason": rework_reason,
                 "context_bloat": context_bloat,
                 "cache_ttl_risk": cache_ttl_risk,
+                "degenerate_output": degenerate_output,
+                "degenerate_reason": degenerate_reason,
             },
             "warnings": warnings,
         }

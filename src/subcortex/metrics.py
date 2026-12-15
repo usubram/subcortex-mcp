@@ -138,6 +138,18 @@ def render_prometheus_metrics(telemetry: TelemetryStore) -> str:
     lines.extend(
         [
             "",
+            "# HELP subcortex_degenerate_outputs_total Calls flagged as empty, tiny, or refusal degenerate outputs.",
+            "# TYPE subcortex_degenerate_outputs_total counter",
+        ]
+    )
+    for g in groups:
+        if int(g.get("degenerate_calls") or 0) > 0:
+            lbl = _fmt_labels(model=g["model"], task_tag=g["task_tag"])
+            lines.append(f"subcortex_degenerate_outputs_total{lbl} {int(g['degenerate_calls'])}")
+
+    lines.extend(
+        [
+            "",
             "# HELP subcortex_cache_ttl_risk_calls_total Calls exceeding the cloud prompt-cache TTL latency risk threshold.",
             "# TYPE subcortex_cache_ttl_risk_calls_total counter",
         ]

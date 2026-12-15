@@ -40,6 +40,8 @@ _CSV_FIELDS = (
     "net_bytes_saved_from_cloud",
     "context_compression_ratio",
     "context_bloat",
+    "degenerate_output",
+    "degenerate_reason",
     "cache_ttl_risk",
     "ttft_ms",
     "load_duration_ms",

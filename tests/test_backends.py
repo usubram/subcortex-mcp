@@ -293,6 +293,18 @@ class BackendTests(unittest.TestCase):
             cold_cfg = next(m for m in models_cfg if m.name == "llama3.1:8b")
             self.assertEqual(cold_cfg.effective_context_length, 16384)
             self.assertEqual(cold_cfg.effective_context_source, "configured")
+
+            # Verify capability_tier classification across model sizes & effective contexts
+            from subcortex.models import classify_capability_tier, parse_parameter_size_billions
+
+            self.assertEqual(parse_parameter_size_billions("7.6B"), 7.6)
+            self.assertEqual(parse_parameter_size_billions("800M"), 0.8)
+            self.assertEqual(classify_capability_tier("7.6B", 4096), "small")
+            self.assertEqual(classify_capability_tier("7.6B", 16384), "small")
+            self.assertEqual(classify_capability_tier("14.8B", 16384), "medium")
+            self.assertEqual(classify_capability_tier("32B", 32768), "large")
+            self.assertEqual(classify_capability_tier("32B", 4096), "small")
+            self.assertEqual(warm.to_dict()["capability_tier"], "small")
         finally:
             srv.close()
 
