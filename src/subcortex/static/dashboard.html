@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>subcortex — Local LLM Delegation Analytics</title>
+  <link rel="stylesheet" href="/dashboard/dashboard.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">SC</div>
+        <div>
+          <div class="brand-title-row">
+            <h1>subcortex</h1>
+            <span class="badge badge-muted" id="version-badge">v0.1.0</span>
+            <span class="status-dot" id="live-dot" title="Connected"></span>
+          </div>
+          <p class="brand-sub" id="db-path-label">Local LLM Delegation Telemetry &amp; ROI Console</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <label class="control-inline" title="Auto-refresh interval">
+          <span class="control-label">Refresh</span>
+          <select id="auto-refresh-select" class="input-select compact">
+            <option value="0">Off</option>
+            <option value="5000">5s</option>
+            <option value="15000" selected>15s</option>
+            <option value="30000">30s</option>
+          </select>
+        </label>
+        <button id="btn-refresh" class="btn btn-secondary" type="button" title="Refresh now">
+          ↻ Refresh
+        </button>
+        <button id="btn-export-csv" class="btn btn-secondary" type="button" title="Export filtered calls as CSV">
+          ↓ CSV
+        </button>
+        <button id="btn-export-json" class="btn btn-secondary" type="button" title="Export analytics and calls as JSON">
+          ↓ JSON
+        </button>
+        <button id="btn-theme" class="btn btn-ghost" type="button" title="Toggle Light / Dark mode">
+          ☀
+        </button>
+      </div>
+    </header>
+
+    <!-- Filter & Period Controls -->
+    <section class="filter-bar" aria-label="Analytics filters">
+      <div class="period-pills" role="group" aria-label="Time period">
+        <button class="pill" data-period="1h" type="button">1h</button>
+        <button class="pill" data-period="24h" type="button">24h</button>
+        <button class="pill active" data-period="7d" type="button">7d</button>
+        <button class="pill" data-period="30d" type="button">30d</button>
+        <button class="pill" data-period="all" type="button">All time</button>
+        <button class="pill" data-period="session" type="button">Latest session</button>
+      </div>
+
+      <div class="filter-controls">
+        <select id="filter-model" class="input-select" aria-label="Filter by model">
+          <option value="">All models</option>
+        </select>
+        <select id="filter-tag" class="input-select" aria-label="Filter by task tag">
+          <option value="">All task tags</option>
+        </select>
+        <select id="filter-session" class="input-select" aria-label="Filter by session">
+          <option value="">All sessions</option>
+        </select>
+        <select id="filter-status" class="input-select" aria-label="Filter by status">
+          <option value="">All statuses</option>
+          <option value="ok">OK only</option>
+          <option value="error">Error only</option>
+          <option value="timeout">Timeout only</option>
+        </select>
+        <label class="checkbox-pill">
+          <input type="checkbox" id="filter-rework" />
+          <span>Rework only</span>
+        </label>
+        <button id="btn-clear-filters" class="btn btn-ghost compact" type="button">Reset</button>
+      </div>
+
+      <div class="pricing-sim">
+        <span class="control-label">Compare cloud pricing:</span>
+        <select id="whatif-model" class="input-select compact" aria-label="Reference cloud pricing model">
+          <option value="">Recorded reference</option>
+        </select>
+        <span class="pricing-rates" id="pricing-rates-label">—</span>
+      </div>
+    </section>
+
+    <!-- Empty State Banner (hidden when data exists) -->
+    <section id="empty-state" class="empty-banner hidden">
+      <div class="empty-icon">◎</div>
+      <div>
+        <h2>No delegation telemetry in this window yet</h2>
+        <p>
+          Invoke <code>run_local_llm</code> via your MCP client (Antigravity CLI, Claude Code, etc.),
+          or switch the time range to <strong>All time</strong> if you have older calls.
+        </p>
+      </div>
+    </section>
+
+    <!-- Error Banner -->
+    <section id="error-banner" class="error-banner hidden" role="alert"></section>
+
+    <!-- KPI Strip -->
+    <section class="kpi-grid" aria-label="Key Performance Indicators">
+      <article class="kpi-card kpi-accent-green">
+        <div class="kpi-header">
+          <span class="kpi-label">Net Cloud Cost Avoided</span>
+          <span class="kpi-tag" id="kpi-pricing-tag">ref</span>
+        </div>
+        <div class="kpi-value" id="kpi-net-savings">$0.0000</div>
+        <div class="kpi-sub" id="kpi-savings-sub">Gross $0.0000 · Rework $0.0000</div>
+      </article>
+
+      <article class="kpi-card kpi-accent-blue">
+        <div class="kpi-header">
+          <span class="kpi-label">Delegations &amp; First-Pass Yield</span>
+          <span class="kpi-tag" id="kpi-sessions-tag">0 sessions</span>
+        </div>
+        <div class="kpi-value" id="kpi-calls">0</div>
+        <div class="kpi-sub" id="kpi-calls-sub">Success — · First-pass — · Rework —</div>
+      </article>
+
+      <article class="kpi-card kpi-accent-indigo">
+        <div class="kpi-header">
+          <span class="kpi-label">Context Offloaded (Pass-by-Ref)</span>
+          <span class="kpi-tag" id="kpi-compression-tag">—</span>
+        </div>
+        <div class="kpi-value" id="kpi-bytes-saved">0 B</div>
+        <div class="kpi-sub" id="kpi-bytes-sub">0 B local → 0 B cloud · 0 files</div>
+      </article>
+
+      <article class="kpi-card kpi-accent-cyan">
+        <div class="kpi-header">
+          <span class="kpi-label">Local Tokens Processed</span>
+          <span class="kpi-tag" id="kpi-token-ratio-tag">in/out</span>
+        </div>
+        <div class="kpi-value" id="kpi-tokens">0</div>
+        <div class="kpi-sub" id="kpi-tokens-sub">0 prompt · 0 completion</div>
+      </article>
+
+      <article class="kpi-card kpi-accent-amber">
+        <div class="kpi-header">
+          <span class="kpi-label">Speed &amp; Latency</span>
+          <span class="kpi-tag" id="kpi-tps-tag">— tok/s</span>
+        </div>
+        <div class="kpi-value" id="kpi-latency">—</div>
+        <div class="kpi-sub" id="kpi-latency-sub">p95 — · Warm TTFT — · Cold —</div>
+      </article>
+
+      <article class="kpi-card kpi-accent-rose">
+        <div class="kpi-header">
+          <span class="kpi-label">Friction &amp; MCP Activity</span>
+          <span class="kpi-tag" id="kpi-cold-tag">0 cold</span>
+        </div>
+        <div class="kpi-value" id="kpi-wasted-time">0s</div>
+        <div class="kpi-sub" id="kpi-friction-sub">Wasted on errors/rework · 0 MCP events</div>
+      </article>
+    </section>
+
+    <!-- Primary Charts Row -->
+    <section class="charts-grid">
+      <article class="panel panel-wide">
+        <div class="panel-header">
+          <div>
+            <h3>Usage &amp; Benefit Over Time</h3>
+            <p class="panel-sub" id="ts-subtitle">Bucketed chronologically</p>
+          </div>
+          <div class="tab-pills" id="ts-metric-tabs" role="tablist">
+            <button class="tab-pill active" data-metric="calls" type="button">Calls</button>
+            <button class="tab-pill" data-metric="savings" type="button">Savings ($)</button>
+            <button class="tab-pill" data-metric="tokens" type="button">Tokens</button>
+            <button class="tab-pill" data-metric="context" type="button">Context Bytes</button>
+            <button class="tab-pill" data-metric="latency" type="button">Latency / TTFT</button>
+          </div>
+        </div>
+        <div class="chart-legend" id="ts-legend"></div>
+        <div class="chart-stage" id="ts-chart-container"></div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h3>When It's Invoked</h3>
+            <p class="panel-sub">UTC Day × Hour activity heatmap</p>
+          </div>
+          <span class="badge badge-muted" id="heatmap-peak-badge">Peak: —</span>
+        </div>
+        <div class="heatmap-stage" id="heatmap-container"></div>
+        <div class="heatmap-footer">
+          <span class="muted">Less</span>
+          <span class="heat-swatch lvl-0"></span>
+          <span class="heat-swatch lvl-1"></span>
+          <span class="heat-swatch lvl-2"></span>
+          <span class="heat-swatch lvl-3"></span>
+          <span class="heat-swatch lvl-4"></span>
+          <span class="muted">More calls</span>
+        </div>
+      </article>
+    </section>
+
+    <!-- Breakdown Row: Task Tags + Model Comparison -->
+    <section class="two-col-grid">
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h3>Benefit by Task Tag</h3>
+            <p class="panel-sub">Click a tag to filter · ROI verdict weighs success, rework &amp; offload</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="tag-table">
+            <thead>
+              <tr>
+                <th>Task Tag</th>
+                <th class="num">Calls</th>
+                <th class="num">1st-Pass</th>
+                <th class="num">Rework</th>
+                <th class="num">Offload</th>
+                <th class="num">Net Saved</th>
+                <th>Verdict</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h3>Model Performance &amp; Efficiency</h3>
+            <p class="panel-sub">Click a model to filter · Warm vs cold TTFT &amp; throughput</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="model-table">
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th class="num">Calls</th>
+                <th class="num">Tok/s</th>
+                <th class="num">Warm / Cold TTFT</th>
+                <th class="num">p50 / p95 Lat</th>
+                <th class="num">1st-Pass</th>
+                <th class="num">Net Saved</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- Diagnostics Row: Rework, Errors, MCP Tool Events -->
+    <section class="three-col-grid">
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h3>Rework Diagnostics</h3>
+            <p class="panel-sub">Why calls triggered rework heuristics</p>
+          </div>
+        </div>
+        <div id="rework-list" class="diag-list"></div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h3>Errors &amp; Timeouts</h3>
+            <p class="panel-sub">Failure modes &amp; time lost</p>
+          </div>
+        </div>
+        <div id="error-list" class="diag-list"></div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h3>MCP Tool Invocations &amp; Skips</h3>
+            <p class="panel-sub">All tools exposed &amp; skipped delegation reasons</p>
+          </div>
+        </div>
+        <div id="tool-events-list" class="diag-list"></div>
+        <div id="skips-list" class="diag-list" style="margin-top:12px"></div>
+      </article>
+    </section>
+
+    <!-- Bottom Tabbed Explorer -->
+    <section class="panel explorer-panel">
+      <div class="panel-header explorer-header">
+        <div class="tab-pills" id="explorer-tabs" role="tablist">
+          <button class="tab-pill active" data-tab="calls" type="button">
+            Invocation Log <span class="tab-count" id="calls-count-badge">0</span>
+          </button>
+          <button class="tab-pill" data-tab="sessions" type="button">
+            Sessions <span class="tab-count" id="sessions-count-badge">0</span>
+          </button>
+          <button class="tab-pill" data-tab="capabilities" type="button">
+            Live Hardware &amp; Models
+          </button>
+        </div>
+
+        <div class="explorer-tools" id="calls-search-wrap">
+          <input
+            type="search"
+            id="calls-search"
+            class="input-text"
+            placeholder="Search instruction, file path, model, error, session..."
+            aria-label="Search invocations"
+          />
+        </div>
+      </div>
+
+      <!-- Tab: Invocation Log -->
+      <div id="tab-calls" class="tab-body">
+        <div class="table-wrap">
+          <table class="data-table clickable-rows" id="calls-table">
+            <thead>
+              <tr>
+                <th>Time (UTC)</th>
+                <th>Model</th>
+                <th>Task Tag</th>
+                <th>Instruction / Files</th>
+                <th>Flags</th>
+                <th class="num">Tokens</th>
+                <th class="num">Offload</th>
+                <th class="num">TTFT / Lat</th>
+                <th class="num">Tok/s</th>
+                <th class="num">Net Saved</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="pagination-bar">
+          <span id="pagination-info" class="muted">Showing 0 of 0</span>
+          <div class="pagination-buttons">
+            <button id="btn-prev-page" class="btn btn-secondary compact" type="button">← Prev</button>
+            <button id="btn-next-page" class="btn btn-secondary compact" type="button">Next →</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab: Sessions -->
+      <div id="tab-sessions" class="tab-body hidden">
+        <div class="table-wrap">
+          <table class="data-table" id="sessions-table">
+            <thead>
+              <tr>
+                <th>Session ID</th>
+                <th>Last Activity (UTC)</th>
+                <th class="num">Duration</th>
+                <th class="num">Calls</th>
+                <th class="num">Rework</th>
+                <th class="num">Tokens</th>
+                <th class="num">Local Read</th>
+                <th class="num">Net Saved</th>
+                <th>Models / Tags</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Tab: Live Capabilities -->
+      <div id="tab-capabilities" class="tab-body hidden">
+        <div id="capabilities-content" class="capabilities-wrap">
+          <p class="muted">Loading live hardware &amp; backend status...</p>
+        </div>
+      </div>
+    </section>
+
+    <footer class="app-footer">
+      <span id="last-updated-label">Last updated: —</span>
+      <span>subcortex-mcp · Zero-dependency local telemetry dashboard</span>
+    </footer>
+  </div>
+
+  <!-- Floating Tooltip for Charts & Heatmap -->
+  <div id="chart-tooltip" class="chart-tooltip hidden" role="tooltip"></div>
+
+  <!-- Call Detail Slide-Over Drawer -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="call-drawer" class="drawer hidden" aria-label="Call invocation detail">
+    <div class="drawer-header">
+      <div>
+        <h3 id="drawer-title">Invocation #—</h3>
+        <p id="drawer-subtitle" class="panel-sub">—</p>
+      </div>
+      <button id="drawer-close" class="btn btn-ghost" type="button" aria-label="Close detail">✕</button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+
+  <script src="/dashboard/dashboard.js" defer></script>
+</body>
+</html>

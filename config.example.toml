@@ -1,0 +1,65 @@
+# Example configuration for subcortex-mcp
+# Copy to ~/.config/subcortex/config.toml (or set SUBCORTEX_CONFIG_PATH)
+# Environment variables (SUBCORTEX_*) always override values in this file.
+
+[backend]
+# Inference endpoint URL (Ollama default: http://localhost:11434, vLLM/llama.cpp: http://localhost:8000/v1)
+url = "http://localhost:11434"
+# "auto", "ollama", or "openai"
+type = "auto"
+# Optional bearer token for remote OpenAI-compatible gateways
+api_key = ""
+# Optional default model when caller omits `model`; if empty, subcortex picks the best warm model
+default_model = ""
+# HTTP request timeout in seconds
+timeout_seconds = 120.0
+# Optional Ollama keep_alive duration (e.g. "5m", "30m"); empty uses server default
+keep_alive = ""
+# Optional server-level Ollama OLLAMA_CONTEXT_LENGTH hint (informs cold-model effective context; never sent per request)
+# default_num_ctx = 16384
+# Default completion token budget when caller omits max_tokens
+default_max_tokens = 1024
+# Hard upper cap on max_tokens per local call
+max_output_tokens = 4096
+
+[security]
+# Directories allowed for pass-by-reference `file_paths` reads.
+# Empty list defaults to the server's current working directory.
+allowed_dirs = []
+# Maximum bytes read from any single file (default 512 KiB)
+max_file_bytes = 524288
+# Maximum combined bytes read across all files in one call (default 2 MiB)
+max_total_bytes = 2097152
+# Maximum files expanded by glob patterns in a single call
+max_glob_files = 50
+# Pre-flight context budget threshold (fail fast if prompt + max_tokens exceeds this fraction of effective_context_length)
+context_utilization_limit = 0.90
+
+[telemetry]
+# Path to SQLite telemetry database (defaults to ~/.local/share/subcortex/telemetry.db)
+# db_path = "~/.local/share/subcortex/telemetry.db"
+# Reference cloud model used to estimate avoided cloud API cost
+reference_model = "claude-sonnet-4-6"
+# Lookback window (seconds) for rework heuristics (overlapping files / repeated task_tag)
+rework_window_seconds = 300
+# Number of recent successful calls per model used for rolling avg tokens/sec & TTFT
+rolling_perf_window = 20
+# Latency threshold (seconds) above which a call is flagged as cache_ttl_risk (default 180s vs 5m cloud cache TTL)
+cache_ttl_risk_seconds = 180.0
+
+[server]
+# Default transport: "stdio" or "http"
+transport = "stdio"
+host = "127.0.0.1"
+port = 8765
+# Expose Prometheus /metrics on HTTP server (or standalone port in stdio mode if metrics_port > 0)
+metrics_enabled = true
+metrics_port = 0
+# Allowed Origin headers for Streamable HTTP (empty allows localhost origins only)
+allowed_origins = []
+# Log level written to stderr (never stdout): DEBUG, INFO, WARNING, ERROR
+log_level = "WARNING"
+
+[pricing]
+# Optional custom cloud reference pricing (USD per 1M input / output tokens)
+# "my-custom-frontier" = { input_per_1m = 3.0, output_per_1m = 15.0 }
