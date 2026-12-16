@@ -15,7 +15,7 @@ from typing import Any, TextIO
 from subcortex import __version__
 from subcortex.dashboard import handle_dashboard_get
 from subcortex.metrics import StandaloneMetricsServer, render_prometheus_metrics
-from subcortex.models import SKIP_REASON_CODES, SubcortexError
+from subcortex.models import SubcortexError
 from subcortex.service import SubcortexService
 
 logger = logging.getLogger("subcortex.mcp")
@@ -24,220 +24,116 @@ SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 
 SERVER_INSTRUCTIONS = (
-    "subcortex provides generic local LLM delegation with pass-by-reference file reading and honest ROI telemetry. "
-    "Call `get_local_capabilities` first to inspect available local models, `effective_context_length` vs "
-    "`trained_context_length`, GPU offload %, warm vs cold status, and observed tokens/sec. Prefer already-warm models. "
-    "Use `run_local_llm` for routine or high-volume subtasks (pre-edit file scouting, log/test triage, boilerplate or "
-    "unit-test drafts, post-edit diff review, structured extraction), passing `file_paths` (or `path:start-end` slices) "
-    "so subcortex reads files directly from disk instead of bloating cloud context. Always pass a tight `max_tokens` "
-    "budget (server defaults to 1024 when omitted) and a short `task_tag`. If a pre-flight `context_overflow` error is "
-    "returned, use its per-file token breakdown to retry with narrower line slices. For multi-step tasks where you "
-    "intentionally keep candidate subtasks in the cloud, call `record_delegation_skip` at most once per task. "
-    "`get_file_outline` lists a file's symbols with line ranges without calling any model; slices passed to "
-    "`run_local_llm` are widened to whole functions unless `snap_to_symbols` is false."
+    "subcortex runs a local model over files it reads from disk, so file contents never enter your "
+    "context, and checks what the model says before you see it.\n"
+    "- Call `capabilities` once per session. Delegate only when `delegation.enabled` is true and, for the "
+    "task class, `eligible` is true (classes with little history are `exploring` and allowed).\n"
+    "- Use `ask` for read-only work over files you have not read yet: scouting before an edit, log or test "
+    "triage, review of a diff or file, structured extraction. Pass files as `refs` (`path`, `path:120-180` or "
+    "`path#Symbol`); do not paste file contents into the instruction.\n"
+    "- Pick `output`: `findings` for reviews and audits (every finding's quote is checked against its cited "
+    "lines and unverifiable ones are dropped), `summary`, `answer`, `outline` (symbols and line ranges, no "
+    "model call, use it to choose slices), or {\"json_schema\": ...} for extraction.\n"
+    "- Set a small `max_output_tokens` and a short `task_class`.\n"
+    "- `status: \"refused\"` is immediate and typed. For `ctx_exceeded`, narrow refs to slices or symbols and "
+    "retry once; for `holdout` or `policy`, do the work yourself.\n"
+    "- Keep in the cloud: edits, work that needs reasoning across many files, anything you already have in "
+    "context.\n"
+    "- After using a result, call `feedback` with its `call_id`: accept, or reject/escalate with a reason "
+    "code. When you decide not to delegate a task you considered, call `feedback` with event `skip`, once.\n"
+    "- `stats` reports measured savings and success with confidence bounds."
 )
+
+_ALWAYS_LOAD = {"anthropic/alwaysLoad": True}
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
-        "name": "get_local_capabilities",
+        "name": "capabilities",
         "description": (
-            "Query the configured local LLM backend and host hardware. Returns available models "
-            "(name, parameter size, quantization, context window), GPU/VRAM state, warm vs cold "
-            "memory status, rolling observed tokens/sec and TTFT from local telemetry, and "
-            "sandboxed allowed directories for pass-by-reference file reading."
+            "Whether to delegate, in a few hundred tokens: data policy and holdout arm, backend and resident "
+            "models with their real context windows, input/output limits, and per task class the measured "
+            "success lower bound against the success rate needed to break even."
         ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": False,
-        },
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "_meta": _ALWAYS_LOAD,
     },
     {
-        "name": "run_local_llm",
+        "name": "ask",
         "description": (
-            "Delegate a generic subtask to a local LLM. Supports pass-by-reference `file_paths` "
-            "(plain paths, path:start-end line ranges, globs, or {path, start_line, end_line}/{glob} "
-            "objects) read directly from disk inside allowed directories to avoid cloud context bloat. "
-            "Streams internally to measure TTFT and tokens/sec and logs ROI telemetry."
+            "Read-only query by a local model over files subcortex reads from disk. Returns a bounded, "
+            "schema-valid result; with output `findings`, only citations whose quotes check out against the "
+            "cited lines. Refuses (status `refused`, typed code) instead of truncating."
         ),
         "inputSchema": {
             "type": "object",
-            "required": ["instruction"],
             "properties": {
+                "refs": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {"type": "string"},
+                    "description": "Files to read: `path`, `path:start-end`, `path#Symbol` or a glob.",
+                },
                 "instruction": {
                     "type": "string",
-                    "description": "The prompt or task for the local LLM to execute.",
+                    "maxLength": 1000,
+                    "description": "What to find or answer. Context belongs in refs, not here.",
                 },
-                "system_prompt": {
-                    "type": "string",
-                    "description": "Optional system instructions for the local LLM.",
-                },
-                "model": {
-                    "type": "string",
+                "output": {
                     "description": (
-                        "Optional target local model name. Defaults to SUBCORTEX_DEFAULT_MODEL "
-                        "or the best warm model currently loaded in memory."
-                    ),
-                },
-                "file_paths": {
-                    "type": "array",
-                    "description": (
-                        "Optional local file paths (or globs / line ranges) read directly from disk "
-                        "by subcortex and injected into the local LLM prompt."
-                    ),
-                    "items": {
-                        "oneOf": [
-                            {
-                                "type": "string",
-                                "description": "File path, 'path:start-end' line range, or glob pattern.",
-                            },
-                            {
-                                "type": "object",
-                                "properties": {
-                                    "path": {"type": "string"},
-                                    "glob": {"type": "string"},
-                                    "start_line": {"type": "integer", "minimum": 1},
-                                    "end_line": {"type": "integer", "minimum": 1},
-                                    "max_files": {"type": "integer", "minimum": 1},
-                                },
-                                "additionalProperties": False,
-                            },
-                        ]
-                    },
-                },
-                "output_format": {
-                    "description": (
-                        "Optional formatting constraint: 'json', a JSON Schema object for structured "
-                        "output, or a plain-text format instruction (e.g. 'markdown table')."
+                        "`answer` (default), `summary`, `findings` (each {file, line_start, line_end, quote, "
+                        "claim, confidence}, quote-checked), `outline` (symbols with line ranges; no model "
+                        "call), or {\"json_schema\": {...}}."
                     ),
                     "oneOf": [
-                        {"type": "string"},
-                        {"type": "object"},
+                        {"type": "string", "enum": ["answer", "summary", "findings", "outline"]},
+                        {"type": "object", "properties": {"json_schema": {"type": "object"}},
+                         "required": ["json_schema"]},
                     ],
                 },
-                "task_tag": {
-                    "type": "string",
-                    "description": (
-                        "Optional short freeform workload label for analytics grouping "
-                        "(e.g. 'log_triage', 'boilerplate', 'extraction')."
-                    ),
-                },
-                "temperature": {
-                    "type": "number",
-                    "minimum": 0.0,
-                    "maximum": 2.0,
-                    "description": "Optional sampling temperature.",
-                },
-                "max_tokens": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": (
-                        "Optional maximum completion tokens. Defaults to server SUBCORTEX_DEFAULT_MAX_TOKENS "
-                        "(1024) when omitted and is capped at SUBCORTEX_MAX_OUTPUT_TOKENS (4096)."
-                    ),
-                },
-                "include_line_numbers": {
-                    "type": "boolean",
-                    "default": True,
-                    "description": (
-                        "Prefix injected file_paths lines with 1-based file line numbers (default true) "
-                        "so local models cite accurate line ranges. Set false for raw text/config transforms."
-                    ),
-                },
-                "snap_to_symbols": {
-                    "type": "boolean",
-                    "default": True,
-                    "description": (
-                        "Widen `path:start-end` slices that cut through a function or method so the "
-                        "whole definition is sent (default true; capped at 400 lines). A warning names "
-                        "each widened slice."
-                    ),
-                },
+                "max_output_tokens": {"type": "integer", "minimum": 1, "description": "Output budget; keep it small."},
+                "task_class": {"type": "string", "description": "Short class label, e.g. `log_triage`, `code_review`."},
+                "model": {"type": "string", "description": "Local model; default is the recommended one."},
             },
+            "required": ["refs", "instruction"],
             "additionalProperties": False,
         },
+        "_meta": _ALWAYS_LOAD,
     },
     {
-        "name": "get_file_outline",
+        "name": "feedback",
         "description": (
-            "Classes, functions, methods and types in each file with their line ranges, from a "
-            "deterministic parser (tree-sitter when installed, else Python's ast). No model is called "
-            "and nothing leaves the machine. Use it to choose `path:start-end` slices for "
-            "run_local_llm or for your own reads. A `path:start-end` entry lists only symbols "
-            "overlapping that range."
+            "Judge ask results by call_id (accept, reject, escalate) or record a task you chose not to "
+            "delegate (skip). Reasons — accept: used_as_is, used_with_edits; reject/escalate: bad_citation, "
+            "wrong_change, incomplete, verify_gap, too_slow; skip: no_verify_profile, ctx_exceeded, "
+            "latency_budget, ineligible_class, small_edit, needs_cross_file_reasoning, already_in_context, policy."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "file_paths": {
-                    "type": "array",
-                    "description": "Files, globs or `path:start-end` slices, as for run_local_llm.",
-                    "items": {"oneOf": [{"type": "string"}, {"type": "object"}]},
-                    "minItems": 1,
-                }
+                "event": {"type": "string", "enum": ["accept", "reject", "escalate", "skip"]},
+                "reason_code": {"type": "string"},
+                "call_ids": {"type": "array", "items": {"type": "string"}, "description": "ask call_ids judged."},
+                "files": {"type": "array", "items": {"type": "string"}, "description": "Files concerned (skip)."},
+                "task_class": {"type": "string"},
+                "note": {"type": "string", "maxLength": 500},
             },
-            "required": ["file_paths"],
+            "required": ["event", "reason_code"],
             "additionalProperties": False,
         },
     },
     {
-        "name": "record_delegation_skip",
+        "name": "stats",
         "description": (
-            "Lightweight (<1ms) telemetry tool recording why a candidate coding subtask was intentionally "
-            "kept in the cloud instead of delegated to a local LLM. Call at most once per completed multi-step "
-            "user task when delegation was skipped."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "required": ["reason_code"],
-            "properties": {
-                "reason_code": {
-                    "type": "string",
-                    "enum": list(SKIP_REASON_CODES),
-                    "description": "Primary structured reason delegation was skipped.",
-                },
-                "task_tag": {
-                    "type": "string",
-                    "description": "Optional workload label (e.g. 'scout', 'test_draft', 'diff_review').",
-                },
-                "candidate_files": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Optional list of files considered for local delegation.",
-                },
-                "note": {
-                    "type": "string",
-                    "description": "Optional brief freeform explanation (<=500 chars).",
-                },
-            },
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "get_local_llm_stats",
-        "description": (
-            "Return local LLM delegation telemetry and ROI analytics (tokens processed locally, "
-            "bytes read locally vs returned to cloud, estimated frontier cloud cost avoided, "
-            "TTFT/latency/tokens-per-sec, errors, timeouts, and rework signals) broken down by "
-            "model and task_tag."
+            "Measured outcome ledger: per call class, success with a 95% lower bound and net savings against "
+            "a frontier model inline (B1) and a small cloud worker (B2), wait time included; plus the holdout "
+            "comparison of cost per outcome when client telemetry is available."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "period": {
-                    "type": "string",
-                    "enum": ["session", "daily", "weekly", "all"],
-                    "default": "session",
-                    "description": "Aggregation window: session, daily (24h), weekly (7d), or all.",
-                },
-                "model": {
-                    "type": "string",
-                    "description": "Optional filter by local model name.",
-                },
-                "task_tag": {
-                    "type": "string",
-                    "description": "Optional filter by task_tag.",
-                },
+                "window": {"type": "string", "enum": ["session", "24h", "7d", "30d", "all"], "default": "session"},
+                "by": {"type": "string", "enum": ["task_class", "model", "session", "day"]},
+                "baseline": {"type": "string", "enum": ["B1", "B2", "both"], "default": "both"},
             },
             "additionalProperties": False,
         },
@@ -422,9 +318,10 @@ class MCPProtocolHandler:
                     if isinstance(block, dict)
                 )
                 skip_id: int | None = None
-                if tool_name == "record_delegation_skip" and not result.get("isError"):
+                if tool_name == "feedback" and not result.get("isError"):
                     try:
-                        skip_id = int(json.loads(result["content"][0]["text"]).get("id"))
+                        raw_skip = json.loads(result["content"][0]["text"]).get("skip_id")
+                        skip_id = int(raw_skip) if raw_skip is not None else None
                     except (KeyError, IndexError, TypeError, ValueError):
                         skip_id = None
                 self.service.record_tool_io(
@@ -435,7 +332,7 @@ class MCPProtocolHandler:
                     blocked_seconds=blocked,
                     args_bytes=args_bytes,
                     result_bytes=result_bytes,
-                    call_id=self.service.last_call_id if tool_name == "run_local_llm" else None,
+                    call_id=self.service.last_call_id if tool_name == "ask" else None,
                     skip_id=skip_id,
                 )
         except Exception:  # pragma: no cover - measurement must never fail a tool call
@@ -457,51 +354,38 @@ class MCPProtocolHandler:
         t0 = time.perf_counter()
         try:
             meta: dict[str, Any] = {}
-            if tool_name == "get_local_capabilities":
-                payload = self.service.get_local_capabilities()
-                meta = {
-                    "reachable": payload.get("backend", {}).get("reachable"),
-                    "models_count": len(payload.get("models") or []),
-                }
-            elif tool_name == "run_local_llm":
-                payload = self.service.run_local_llm(
-                    instruction=arguments.get("instruction", ""),
-                    system_prompt=arguments.get("system_prompt"),
+            if tool_name == "capabilities":
+                payload = self.service.capabilities()
+                meta = {"enabled": payload["delegation"]["enabled"], "models": len(payload["models"])}
+            elif tool_name == "ask":
+                payload = self.service.ask(
+                    refs=arguments.get("refs"),
+                    instruction=arguments.get("instruction"),
+                    output=arguments.get("output"),
+                    max_output_tokens=arguments.get("max_output_tokens"),
+                    task_class=arguments.get("task_class"),
                     model=arguments.get("model"),
-                    file_paths=arguments.get("file_paths"),
-                    output_format=arguments.get("output_format"),
-                    task_tag=arguments.get("task_tag"),
-                    temperature=arguments.get("temperature"),
-                    max_tokens=arguments.get("max_tokens"),
-                    include_line_numbers=arguments.get("include_line_numbers", True),
-                    snap_to_symbols=arguments.get("snap_to_symbols", True) is not False,
                 )
-                meta = {
-                    "model": payload.get("model"),
-                    "task_tag": payload.get("task_tag"),
-                }
-            elif tool_name == "get_file_outline":
-                payload = self.service.get_file_outline(file_paths=arguments.get("file_paths"))
-                meta = {"files": len(payload.get("files") or [])}
-            elif tool_name == "record_delegation_skip":
-                payload = self.service.record_delegation_skip(
-                    reason_code=arguments.get("reason_code", ""),
-                    task_tag=arguments.get("task_tag"),
-                    candidate_files=arguments.get("candidate_files"),
+                meta = {k: payload.get(k) for k in ("status", "output", "model")}
+                if payload.get("refusal"):
+                    meta["refusal"] = payload["refusal"]["code"]
+            elif tool_name == "feedback":
+                payload = self.service.feedback(
+                    event=arguments.get("event"),
+                    reason_code=arguments.get("reason_code"),
+                    call_ids=arguments.get("call_ids"),
+                    files=arguments.get("files"),
+                    task_class=arguments.get("task_class"),
                     note=arguments.get("note"),
                 )
-                meta = {
-                    "reason_code": payload.get("reason_code"),
-                    "task_tag": payload.get("task_tag"),
-                }
-            elif tool_name == "get_local_llm_stats":
-                period = str(arguments.get("period") or "session")
-                payload = self.service.get_local_llm_stats(
-                    period=period,
-                    model=arguments.get("model"),
-                    task_tag=arguments.get("task_tag"),
+                meta = {"event": payload["event"], "reason_code": payload["reason_code"]}
+            elif tool_name == "stats":
+                payload = self.service.stats(
+                    window=arguments.get("window", "session"),
+                    by=arguments.get("by"),
+                    baseline=arguments.get("baseline", "both"),
                 )
-                meta = {"period": period}
+                meta = {"window": payload.get("window")}
             else:
                 return _jsonrpc_error(req_id, -32602, f"Unknown tool: {tool_name}")
 
@@ -518,7 +402,7 @@ class MCPProtocolHandler:
                     "content": [
                         {
                             "type": "text",
-                            "text": json.dumps(payload, indent=2, ensure_ascii=False),
+                            "text": json.dumps(payload, separators=(",", ":"), ensure_ascii=False),
                         }
                     ],
                     "isError": False,
@@ -579,13 +463,13 @@ class MCPProtocolHandler:
         uri = uri.strip()
 
         if uri == "subcortex://capabilities":
-            data = self.service.get_local_capabilities()
+            data = self.service.capabilities()
         elif uri == "subcortex://stats/session":
-            data = self.service.get_local_llm_stats(period="session")
+            data = self.service.telemetry_stats(period="session")
         elif uri == "subcortex://stats/daily":
-            data = self.service.get_local_llm_stats(period="daily")
+            data = self.service.telemetry_stats(period="daily")
         elif uri == "subcortex://stats/weekly":
-            data = self.service.get_local_llm_stats(period="weekly")
+            data = self.service.telemetry_stats(period="weekly")
         else:
             return _jsonrpc_error(req_id, -32002, f"Resource not found: {uri}")
 

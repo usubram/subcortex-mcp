@@ -99,7 +99,7 @@ class PureHelperTests(unittest.TestCase):
 
         # Measured live: 22,000 bytes of telemetry.py with line numbers was 7,766 Qwen2.5-Coder
         # prompt tokens; the 4-chars-per-token estimate said 6,414 and let it through.
-        source = Path(__file__).resolve().parents[1] / "src" / "subcortex" / "telemetry.py"
+        source = Path(__file__).resolve().parents[1] / "src" / "subcortex" / "telemetry" / "analytics.py"
         msgs = [{"role": "user", "content": source.read_text(encoding="utf-8")[:22000]}]
         self.assertGreater(conservative_prompt_tokens(msgs), estimate_prompt_tokens(msgs) * 1.4)
         self.assertGreaterEqual(conservative_prompt_tokens(msgs), 22000 / 3.0)
@@ -366,7 +366,7 @@ class NumCtxEndToEndTests(unittest.TestCase):
         return SubcortexService(cfg)
 
     def _run(self, service: SubcortexService) -> dict:
-        return service.run_local_llm(
+        return service.delegate(
             instruction="Count ERROR lines.",
             model="qwen2.5-coder:7b",
             file_paths=[str(self.tmp / "app.log")],
@@ -412,11 +412,11 @@ class ProtocolBoundaryTests(unittest.TestCase):
         service = SubcortexService(cfg)
         service._client_link = ClientSessionLink(env={"CLAUDE_CODE_SESSION_ID": "cc-e2e"})
         handler = MCPProtocolHandler(service)
-        arguments = {"instruction": "Count ERROR lines.", "file_paths": [str(self.tmp / "app.log")],
-                     "task_tag": "log_triage"}
+        arguments = {"instruction": "Count ERROR lines.", "refs": [str(self.tmp / "app.log")],
+                     "task_class": "log_triage"}
         response, _ = handler.handle_payload({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": "run_local_llm", "arguments": arguments},
+            "params": {"name": "ask", "arguments": arguments},
         })
         text = response["result"]["content"][0]["text"]
         self.assertFalse(response["result"]["isError"], text)

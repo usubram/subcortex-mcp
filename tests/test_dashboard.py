@@ -293,7 +293,7 @@ class DashboardAnalyticsTests(unittest.TestCase):
             }
         )
         service = SubcortexService(cfg)
-        service.run_local_llm(
+        service.delegate(
             instruction="Explain sample.py in JSON",
             file_paths=["sample.py"],
             output_format="json",

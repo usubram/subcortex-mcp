@@ -66,18 +66,18 @@ class EndToEndMCPAndCLITests(unittest.TestCase):
                 "jsonrpc": "2.0",
                 "id": 4,
                 "method": "tools/call",
-                "params": {"name": "get_local_capabilities", "arguments": {}},
+                "params": {"name": "capabilities", "arguments": {}},
             },
             {
                 "jsonrpc": "2.0",
                 "id": 5,
                 "method": "tools/call",
                 "params": {
-                    "name": "run_local_llm",
+                    "name": "ask",
                     "arguments": {
                         "instruction": "Count the ERROR lines.",
-                        "file_paths": ["server.log"],
-                        "task_tag": "log_triage",
+                        "refs": ["server.log"],
+                        "task_class": "log_triage",
                     },
                 },
             },
@@ -86,10 +86,10 @@ class EndToEndMCPAndCLITests(unittest.TestCase):
                 "id": 6,
                 "method": "tools/call",
                 "params": {
-                    "name": "run_local_llm",
+                    "name": "ask",
                     "arguments": {
                         "instruction": "Try reading outside sandbox",
-                        "file_paths": ["/etc/passwd"],
+                        "refs": ["/etc/passwd"],
                     },
                 },
             },
@@ -98,8 +98,8 @@ class EndToEndMCPAndCLITests(unittest.TestCase):
                 "id": 7,
                 "method": "tools/call",
                 "params": {
-                    "name": "get_local_llm_stats",
-                    "arguments": {"period": "session"},
+                    "name": "stats",
+                    "arguments": {"window": "all", "by": "task_class"},
                 },
             },
             {
@@ -132,49 +132,40 @@ class EndToEndMCPAndCLITests(unittest.TestCase):
         self.assertEqual(init_res["protocolVersion"], "2025-03-26")
 
         # 2. tools/list -> generic execution + skip-logging tools
-        tool_names = [t["name"] for t in responses[2]["result"]["tools"]]
-        self.assertEqual(
-            tool_names,
-            [
-                "get_local_capabilities",
-                "run_local_llm",
-                "get_file_outline",
-                "record_delegation_skip",
-                "get_local_llm_stats",
-            ],
-        )
+        tools = responses[2]["result"]["tools"]
+        self.assertEqual([t["name"] for t in tools], ["capabilities", "ask", "feedback", "stats"])
+        self.assertEqual([t["name"] for t in tools if t.get("_meta", {}).get("anthropic/alwaysLoad")],
+                         ["capabilities", "ask"])
+        self.assertLess(len(init_res["instructions"]), 4096)
 
-        # 3. resources/list
         res_uris = [r["uri"] for r in responses[3]["result"]["resources"]]
         self.assertIn("subcortex://capabilities", res_uris)
 
         # 4. get_local_capabilities
         caps = json.loads(responses[4]["result"]["content"][0]["text"])
         self.assertTrue(caps["backend"]["reachable"])
-        self.assertEqual(caps["backend"]["recommended_model"], "qwen2.5-coder:7b")
+        self.assertEqual(caps["backend"]["where"], "loopback")
+        self.assertTrue(caps["delegation"]["enabled"])
+        self.assertIn("qwen2.5-coder:7b", [m["name"] for m in caps["models"] if m["recommended"]])
 
-        # 5. run_local_llm succeeded and read server.log locally
-        run_res = json.loads(responses[5]["result"]["content"][0]["text"])
+        ask_res = json.loads(responses[5]["result"]["content"][0]["text"])
         self.assertFalse(responses[5]["result"]["isError"])
-        self.assertEqual(run_res["response"], "Hello world!")
-        self.assertEqual(run_res["model"], "qwen2.5-coder:7b")
-        self.assertEqual(run_res["context_avoidance"]["files_count"], 1)
-        self.assertGreater(run_res["context_avoidance"]["bytes_read_locally"], 20)
-        self.assertGreater(run_res["roi"]["estimated_cloud_cost_avoided_usd"], 0.0)
+        self.assertEqual(ask_res["status"], "ok")
+        self.assertEqual(ask_res["result"], {"text": "Hello world!"})
+        self.assertEqual(ask_res["model"], "qwen2.5-coder:7b")
+        self.assertTrue(ask_res["call_id"].startswith("ask_"))
 
-        # 6. Sandbox violation returns isError=True cleanly
         self.assertTrue(responses[6]["result"]["isError"])
         err_payload = json.loads(responses[6]["result"]["content"][0]["text"])
         self.assertEqual(err_payload["error_type"], "path_sandbox_violation")
 
-        # 7. get_local_llm_stats reflects recorded call
         stats = json.loads(responses[7]["result"]["content"][0]["text"])
-        self.assertEqual(stats["summary"]["total_calls"], 1)
-        self.assertEqual(stats["by_task_tag"][0]["task_tag"], "log_triage")
+        self.assertEqual(stats["totals"]["calls"], 1)
+        self.assertEqual(stats["groups"][0]["key"], "log_triage")
+        self.assertNotIn("calls", stats)
 
-        # 8. resources/read
         cap_resource = json.loads(responses[8]["result"]["contents"][0]["text"])
-        self.assertEqual(cap_resource["backend"]["type"], "ollama")
+        self.assertEqual(cap_resource["backend"]["runtime"], "ollama")
 
         # Also verify CLI subcommands (`stats`, `capabilities`, `config`)
         cli_stats = subprocess.run(
@@ -215,10 +206,10 @@ class EndToEndMCPAndCLITests(unittest.TestCase):
         with TelemetryStore(self.db_path) as store:
             analytics = store.get_dashboard_analytics(period="all")
             by_tool = {t["tool_name"]: t for t in analytics["tool_invocations"]}
-            self.assertEqual(by_tool["get_local_capabilities"]["calls"], 1)
-            self.assertEqual(by_tool["run_local_llm"]["calls"], 2)  # 1 ok + 1 sandbox error
-            self.assertEqual(by_tool["run_local_llm"]["error_calls"], 1)
-            self.assertEqual(by_tool["get_local_llm_stats"]["calls"], 1)
+            self.assertEqual(by_tool["capabilities"]["calls"], 1)
+            self.assertEqual(by_tool["ask"]["calls"], 2)  # 1 ok + 1 sandbox error
+            self.assertEqual(by_tool["ask"]["error_calls"], 1)
+            self.assertEqual(by_tool["stats"]["calls"], 1)
 
     def test_streamable_http_and_prometheus_metrics(self) -> None:
         cfg = load_config(
@@ -283,11 +274,11 @@ class EndToEndMCPAndCLITests(unittest.TestCase):
                         "id": 2,
                         "method": "tools/call",
                         "params": {
-                            "name": "run_local_llm",
+                            "name": "ask",
                             "arguments": {
                                 "instruction": "Check logs",
-                                "file_paths": ["server.log"],
-                                "task_tag": "http_test",
+                                "refs": ["server.log"],
+                                "task_class": "http_test",
                             },
                         },
                     }
@@ -372,7 +363,7 @@ class EndToEndMCPAndCLITests(unittest.TestCase):
 
             # 1. Oversized full-file call must fail fast BEFORE contacting Ollama /api/chat
             with self.assertRaises(ContextOverflowError) as ctx:
-                service.run_local_llm(
+                service.delegate(
                     instruction="Scout this file",
                     model="llama3.1:8b",
                     file_paths=["big.py"],
@@ -387,7 +378,7 @@ class EndToEndMCPAndCLITests(unittest.TestCase):
             self.assertGreater(details["files"][0]["estimated_tokens"], 4000)
 
             # 2. Retry with a narrow line slice -> succeeds, NOT marked as rework, applies default max_tokens=512
-            ok_res = service.run_local_llm(
+            ok_res = service.delegate(
                 instruction="Scout lines 1-40",
                 model="llama3.1:8b",
                 file_paths=["big.py:1-40"],
@@ -398,7 +389,7 @@ class EndToEndMCPAndCLITests(unittest.TestCase):
             self.assertEqual(self.ollama.last_chat_payload["options"]["num_predict"], 512)
 
             # 3. Requesting max_tokens above max_output_tokens clamps to 1500 with warning
-            clamped_res = service.run_local_llm(
+            clamped_res = service.delegate(
                 instruction="Scout lines 41-80",
                 model="llama3.1:8b",
                 file_paths=["big.py:41-80"],
@@ -409,20 +400,24 @@ class EndToEndMCPAndCLITests(unittest.TestCase):
             self.assertEqual(clamped_res["usage"]["effective_max_tokens"], 1500)
             self.assertTrue(any("clamped to 1500" in w for w in clamped_res["warnings"]))
 
-            # 4. record_delegation_skip records valid reason_code and rejects invalid ones
-            skip_res = service.record_delegation_skip(
-                reason_code="context_too_large",
-                task_tag="scout",
-                candidate_files=["big.py"],
+            # 4. feedback(skip) records a valid reason_code and rejects invalid ones
+            skip_res = service.feedback(
+                event="skip",
+                reason_code="ctx_exceeded",
+                task_class="scout",
+                files=["big.py"],
                 note="File needed full cross-module view",
             )
             self.assertTrue(skip_res["recorded"])
+            self.assertIsNotNone(skip_res["skip_id"])
             with self.assertRaises(SubcortexError):
-                service.record_delegation_skip(reason_code="not_a_real_reason")
+                service.feedback(event="skip", reason_code="not_a_real_reason")
+            with self.assertRaises(SubcortexError):
+                service.feedback(event="skip", reason_code="bad_citation")  # a reject code
 
-            stats = service.get_local_llm_stats(period="session")
+            stats = service.telemetry_stats(period="session")
             self.assertEqual(stats["summary"]["total_skips"], 1)
-            self.assertEqual(stats["skips"]["by_reason"][0]["reason_code"], "context_too_large")
+            self.assertEqual(stats["skips"]["by_reason"][0]["reason_code"], "ctx_exceeded")
         finally:
             service.close()
 

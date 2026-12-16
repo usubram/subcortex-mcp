@@ -192,7 +192,7 @@ def handle_dashboard_get(
         return _json_response(200, detail)
 
     if clean_path == "/api/capabilities":
-        caps = service.get_local_capabilities()
+        caps = service.inventory()
         return _json_response(200, caps)
 
     if clean_path == "/api/export.csv":

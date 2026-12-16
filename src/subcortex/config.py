@@ -192,6 +192,12 @@ class SubcortexConfig:
     retry_path_jaccard: float = 0.5
     # Share of client sessions randomly held out with delegation off (0 = no holdout).
     holdout_rate: float = 0.0
+    # "local_only": ask refuses (code `policy`) when the inference backend is not on this host.
+    # "lan_ok": a backend elsewhere on the network is allowed.
+    data_policy: str = "local_only"
+    # An identical ask (same arguments, same file contents) within this many seconds returns
+    # the stored result instead of calling the model again. 0 disables the cache.
+    ask_cache_ttl_seconds: float = 3600.0
     otel_host: str = "127.0.0.1"
     otel_port: int = 4318
 
@@ -266,6 +272,8 @@ class SubcortexConfig:
                 "rework_window_seconds": self.rework_window_seconds,
                 "rolling_perf_window": self.rolling_perf_window,
                 "cache_ttl_risk_seconds": self.cache_ttl_risk_seconds,
+                "data_policy": self.data_policy,
+                "ask_cache_ttl_seconds": self.ask_cache_ttl_seconds,
             },
             "ledger": {
                 "engineer_cost_per_hour": self.engineer_cost_per_hour,
@@ -437,6 +445,14 @@ def load_config(
         ),
     )
 
+    data_policy = str(pick("SUBCORTEX_DATA_POLICY", sec_security, "data_policy", "local_only")).strip().lower()
+    if data_policy not in {"local_only", "lan_ok"}:
+        data_policy = "local_only"
+    ask_cache_ttl_seconds = max(
+        0.0,
+        _parse_float(pick("SUBCORTEX_ASK_CACHE_TTL_SECONDS", sec_telemetry, "ask_cache_ttl_seconds", 3600.0), 3600.0),
+    )
+
     def ledger_float(env_key: str, key: str, default: float, lo: float = 0.0) -> float:
         return max(lo, _parse_float(pick(env_key, sec_ledger, key, default), default))
 
@@ -509,6 +525,8 @@ def load_config(
         rework_window_seconds=rework_window_seconds,
         rolling_perf_window=rolling_perf_window,
         cache_ttl_risk_seconds=cache_ttl_risk_seconds,
+        data_policy=data_policy,
+        ask_cache_ttl_seconds=ask_cache_ttl_seconds,
         engineer_cost_per_hour=engineer_cost_per_hour,
         cloud_bytes_per_token=cloud_bytes_per_token,
         baseline_worker_model=baseline_worker_model,
