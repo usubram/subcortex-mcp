@@ -137,6 +137,56 @@ Features include:
 - **Friction, Skip & MCP Event Diagnostics** (rework reasons, errors/timeouts/overflows, `record_delegation_skip` reasons, `cache_ttl_risk` badges, and invocation counts across all 4 MCP tools)
 - **Searchable Invocation Log & Call Inspector Drawer** (instruction preview, latency breakdown bar, pass-by-reference files, and session timeline), plus **CSV / JSON export**
 
+## Outcome Ledger (Phase 0)
+
+`subcortex ledger` scores every delegation the way the v2 proposal defines it: a failed call can
+only cost money, context bloat nets negative by construction, and engineer wait time is a
+separate term priced beside tokens.
+
+| Term | Meaning | Source |
+| --- | --- | --- |
+| S | Cloud tokens spent writing the call's arguments | Exact argument bytes at the MCP boundary ÷ `cloud_bytes_per_token` |
+| L | Cloud tokens spent reading the result | Exact result bytes at the MCP boundary |
+| R | Source tokens the cloud did not have to read | Per-file bytes, minus files the cloud also `Read` itself in the same client session |
+| W_blk | Seconds the session was blocked | Accept → return at the MCP boundary |
+| W_cf | Seconds the inline alternative would have taken | `assumed_cloud_turn_seconds` until client OpenTelemetry rates are ingested |
+| s | Success | 0 on error, degenerate output, a superseding retry, or escalation |
+
+`N = s·G − O` against B1 (the reference model inline) and B2 (`baseline_worker_model`), and
+`Θ = c_eng·(s·W_cf − W_blk)` at h = 1. Every term carries a provenance label (`measured`,
+`estimated`, `legacy`, `assumed`, `allocated`, `unset`, `unverified`), and the report lists how
+many calls hold each label.
+
+```bash
+subcortex ledger                       # all calls, totals vs B1 and B2
+subcortex ledger --window 7d --by task_class
+subcortex ledger --window session --calls   # latest client session, every call's terms
+subcortex ledger --json
+```
+
+### Linking calls to Claude Code sessions (hooks)
+
+A stdio MCP server is not told which Claude Code session it serves, so without help its rows
+cannot be joined to the client's own telemetry, and `/clear` or `/resume` change the session
+under it. Two Claude Code hooks fix that:
+
+- **SessionStart** → `subcortex hook session-start` records the `session_id` under the Claude Code
+  process id. The server finds that process among its ancestors and uses the newest id on
+  every call. `source: "compact"` events are counted as compactions.
+- **PostToolUse** on `Read` → `subcortex hook post-tool-use` records files the agent read itself,
+  so a delegation is not credited for source the cloud read anyway.
+
+Print the settings fragment and merge it into `~/.claude/settings.json` (or a project's
+`.claude/settings.json`):
+
+```bash
+subcortex hook config
+```
+
+Both handlers print nothing (SessionStart output would be added to the agent's context) and
+always exit 0. If you set `SUBCORTEX_DB_PATH` only in the MCP server's `env`, run
+`subcortex hook config` with the same variable set so the hooks write to the same database.
+
 ## CLI Usage
 
 ```bash
