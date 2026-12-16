@@ -112,12 +112,16 @@ baseline. Then, in `~/.claude/settings.json`:
 - add the OpenTelemetry `env` block (`subcortex otel config`) and run `subcortex otel serve`, so
   the ledger uses measured spend and timing
 
-No CLAUDE.md rule is needed: the delegation rules travel in the server's MCP instructions, which
-Claude Code loads at session start, and `capabilities` and `ask` are marked
-`anthropic/alwaysLoad` so they are not deferred behind tool search.
+The server's MCP instructions and the upfront-loaded `capabilities` and `ask` tools are not
+enough on their own to get Claude Code to delegate. In the benchmark (`bench/`), Opus, Sonnet and
+Haiku 5.5 sessions with subcortex connected made no subcortex calls and never mentioned it, on a
+400-line task and on a 5.5k-line one. Add a routing rule (next section) to `CLAUDE.md` if you want
+delegation to happen. Whether that rule makes delegation pay off has not been measured yet.
 
-### Recommended Agent Routing Rule (`~/.gemini/config/GEMINI.md` or `AGENTS.md`)
-Having the MCP connected makes the tools available, but cloud models often stay in their native read/edit loop unless instructed when to delegate. Adding a concise rule like this dramatically improves productive delegation and keeps responses compact:
+### Recommended Agent Routing Rule (`CLAUDE.md`, `~/.gemini/config/GEMINI.md` or `AGENTS.md`)
+Connecting the MCP server makes the tools available, but cloud models stay in their own read/edit
+loop unless told when to delegate (see the Claude Code note above). A short rule like this one tells
+them when to delegate:
 
 ```markdown
 ## Local LLM Delegation (`subcortex` MCP)
@@ -360,10 +364,11 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 
 `bench/` runs the same prompt against the same code with different cloud models and different
 local endpoints (this GPU, a LAN machine, a Mac), and reports what each combination cost and
-whether it worked. See `bench/matrix.example.toml`. Two scenarios ship with it: `promotions`
-(60 generated rule modules, 5.5k lines, six planted bugs scored by hidden tests the agent never
-sees: an audit that needs every file read) and `orders` (about 400 lines, where delegating
-should not pay). Agent work trees are created outside the repo, under the system temp directory.
+whether it worked. See `bench/matrix.example.toml`. Two scenarios ship with it, and neither is
+one where delegation is expected to pay; both are controls. `promotions` is 60 generated rule
+modules (5.5k lines) with six planted bugs scored by hidden tests the agent never sees. It is a
+judgement-heavy audit ending in a code edit: the whole tree fits in context, and a local model's
+"this module is fine" cannot be trusted without re-reading it. `orders` is about 400 lines. Agent work trees are created outside the repo, under the system temp directory.
 
 ```bash
 cp bench/matrix.example.toml bench/matrix.toml   # edit endpoints

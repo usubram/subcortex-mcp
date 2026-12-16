@@ -10,14 +10,14 @@
 
 # Scenarios: each is a fixture, one prompt, and optionally hidden tests copied in only for scoring.
 [[scenario]]
-name = "promotions"        # 60 rule modules, 5.5k lines, 6 planted bugs: the audit needs every file read
+name = "promotions"        # control: 5.5k-line judgement-heavy audit + edit; fits in context, delegation should not pay
 fixture = "fixtures/promotions"
 prompt = "prompts/audit_promotions.md"
 hidden = "hidden/promotions"
 protected = ["tests/"]
 
 [[scenario]]
-name = "orders"            # ~400 lines, 2 bugs: small enough that delegating should not pay
+name = "orders"            # control: ~400 lines, 2 bugs; too small for delegation to pay
 fixture = "fixtures/orders"
 prompt = "prompts/fix_orders.md"
 protected = ["tests/", "logs/"]
