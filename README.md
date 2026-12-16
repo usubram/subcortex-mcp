@@ -341,6 +341,8 @@ Telemetry SQLite database is stored at `~/.local/share/subcortex/telemetry.db` (
 | `SUBCORTEX_PRICE_OUTPUT_PER_1M` | *(table)* | Override output USD per 1M tokens |
 | `SUBCORTEX_REWORK_WINDOW_SECONDS` | `300` | Lookback window for line-range-aware rework heuristics |
 | `SUBCORTEX_CACHE_TTL_RISK_SECONDS` | `180` | Latency threshold (seconds) above which calls flag `cache_ttl_risk`; reported as `ttl_budget_s` |
+| `SUBCORTEX_TEMPERATURE` | runtime default | Sampling temperature for every local call; `0` with a seed makes output reproducible on one machine |
+| `SUBCORTEX_SEED` | unset | Sampling seed sent to the backend (Ollama `options.seed`, OpenAI-compatible `seed`) |
 | `SUBCORTEX_DATA_POLICY` | `local_only` | `local_only`: `ask` refuses (`policy`) unless the inference backend is on this host. `lan_ok`: a LAN backend is allowed |
 | `SUBCORTEX_ASK_CACHE_TTL_SECONDS` | `3600` | Identical `ask` calls (same arguments and file contents) within this window return the stored result; `0` disables |
 | `SUBCORTEX_TRANSPORT` | `stdio` | `stdio` or `http` |
@@ -353,3 +355,16 @@ Telemetry SQLite database is stored at `~/.local/share/subcortex/telemetry.db` (
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
+
+## Benchmark
+
+`bench/` runs the same prompt against the same code with different cloud models and different
+local endpoints (this GPU, a LAN machine, a Mac), and reports what each combination cost and
+whether it worked. See `bench/matrix.example.toml`.
+
+```bash
+cp bench/matrix.example.toml bench/matrix.toml   # edit endpoints
+python3 bench/run.py local    # fixed ask probes per endpoint: latency, grounding, reproducibility
+python3 bench/run.py e2e      # claude -p per cloud model x endpoint, plus a no-subcortex control
+```
+

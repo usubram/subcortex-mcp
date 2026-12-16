@@ -445,6 +445,7 @@ class InferenceRequest:
     max_tokens: int | None = None
     output_format: str | dict[str, Any] | None = None
     timeout_seconds: float = 120.0
+    seed: int | None = None
     keep_alive: str | None = None
     # Context window to run at. The Ollama backend sends it as options.num_ctx; backends
     # that cannot set it per request ignore it.

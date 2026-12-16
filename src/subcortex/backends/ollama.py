@@ -317,6 +317,8 @@ class OllamaBackend(InferenceBackend):
         options: dict[str, Any] = {}
         if request.temperature is not None:
             options["temperature"] = request.temperature
+        if request.seed is not None:
+            options["seed"] = request.seed
         if request.max_tokens is not None:
             options["num_predict"] = request.max_tokens
         if request.num_ctx is not None and request.num_ctx > 0:

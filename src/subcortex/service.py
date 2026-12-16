@@ -432,7 +432,8 @@ class SubcortexService:
             request = InferenceRequest(
                 model=target_model,
                 messages=messages,
-                temperature=temperature,
+                temperature=temperature if temperature is not None else self.config.temperature,
+                seed=self.config.seed,
                 max_tokens=effective_max_tokens,
                 output_format=FINDINGS_SCHEMA if findings_mode else output_format,
                 timeout_seconds=self.config.timeout_seconds,

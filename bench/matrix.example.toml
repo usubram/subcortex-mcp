@@ -1,0 +1,91 @@
+# Benchmark matrix. Copy to bench/matrix.toml and edit the endpoints for your machines.
+#
+#   python bench/run.py local   # fixed `ask` probes against every endpoint (no cloud model)
+#   python bench/run.py e2e     # same prompt, same task, every cloud model x every endpoint
+#   python bench/run.py report bench/results/<run>
+#
+# Everything a run depends on is pinned here or in the fixture: the prompt, the code, the
+# local sampling (temperature 0, fixed seed, fixed num_ctx). The cloud model cannot be
+# seeded, so e2e cells repeat and the report shows the spread.
+
+[run]
+fixture = "fixtures/orders"
+prompt = "prompts/fix_orders.md"
+temperature = 0
+seed = 42
+num_ctx = 16384
+max_output_tokens = 900
+repeat_local = 2          # >= 2 so the report can check the local output is reproducible
+repeat_e2e = 3
+max_budget_usd = 3.0      # per e2e cell, passed to `claude -p --max-budget-usd`
+timeout_s = 1200
+# Interpreter for the subcortex server in e2e cells; use the venv with the tree-sitter extra.
+python = "~/.local/share/subcortex/venv/bin/python"
+
+[[cloud]]
+model = "claude-opus-5-5"
+
+[[cloud]]
+model = "claude-sonnet-5-5"
+
+[[cloud]]
+model = "claude-haiku-5-5"
+
+# Endpoints. `none` is the control arm: the same prompt with no subcortex server at all.
+[[endpoint]]
+name = "none"
+
+[[endpoint]]
+name = "local-5060"
+url = "http://localhost:11434"
+backend = "ollama"
+model = "qwen2.5-coder:7b"
+hardware = "this host: RTX 5060 Laptop, 8 GB"
+
+[[endpoint]]
+name = "lan-gpu"
+url = "http://192.168.1.50:11434"       # edit: another machine's Ollama (OLLAMA_HOST=0.0.0.0)
+backend = "ollama"
+model = "qwen2.5-coder:7b"
+hardware = "LAN box: edit GPU name"
+
+[[endpoint]]
+name = "mac"
+url = "http://mac.local:11434"          # edit: the Mac's Ollama
+backend = "ollama"
+model = "qwen2.5-coder:7b"
+hardware = "Mac: edit chip and memory"
+
+# Same hardware, different model: add as many as you like.
+# [[endpoint]]
+# name = "lan-gpu-14b"
+# url = "http://192.168.1.50:11434"
+# backend = "ollama"
+# model = "qwen2.5-coder:14b"
+# hardware = "LAN box"
+
+# Fixed local probes (the `local` tier). Each is one `ask`; `expect` strings are what a
+# correct answer must contain (case-insensitive, all of them for a hit).
+[[probe]]
+name = "bug_hunt_findings"
+task_class = "review"
+output = "findings"
+refs = ["orders/pricing.py#bulk_discount", "orders/money.py#round_money", "orders/pricing.py:1-25"]
+instruction = "Find places where the code contradicts its own docstrings or the module's stated rules. One finding per defect, quoting the faulty line."
+expect = [["pricing.py", ">"], ["money.py", "float"]]
+
+[[probe]]
+name = "log_triage"
+task_class = "log_triage"
+output = "summary"
+refs = ["logs/nightly.log:1-300"]
+instruction = "Group the MISMATCH lines by kind. For each kind give the count, what the affected orders have in common (sku, qty, region) and the typical delta."
+expect = [["net_high", "10"], ["net_low", "0.01"]]
+
+[[probe]]
+name = "explain_quote"
+task_class = "scout"
+output = "answer"
+refs = ["orders/pricing.py#quote"]
+instruction = "In order, list the steps quote() performs to turn an order into a Quote. Max 8 bullets."
+expect = [["coupon"], ["tax"], ["round"]]

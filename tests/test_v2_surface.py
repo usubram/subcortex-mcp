@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -279,3 +280,13 @@ class CapabilitiesTests(V2Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SamplingConfigTests(unittest.TestCase):
+    def test_temperature_and_seed_parse_from_env(self):
+        from subcortex.config import load_config
+
+        cfg = load_config(env={"SUBCORTEX_TEMPERATURE": "0", "SUBCORTEX_SEED": "42",
+                               "SUBCORTEX_CONFIG_PATH": os.devnull})
+        self.assertEqual((cfg.temperature, cfg.seed), (0.0, 42))
+        self.assertIsNone(load_config(env={"SUBCORTEX_CONFIG_PATH": os.devnull}).seed)

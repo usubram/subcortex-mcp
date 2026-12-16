@@ -156,6 +156,10 @@ class SubcortexConfig:
     timeout_seconds: float = 120.0
     keep_alive: str = ""
     default_num_ctx: int | None = None
+    # Sampling for every local call. None leaves the runtime default (Ollama: 0.8, unseeded).
+    # temperature 0 with a fixed seed makes a model's output reproducible on the same hardware.
+    temperature: float | None = None
+    seed: int | None = None
     default_max_tokens: int = 1024
     max_output_tokens: int = 4096
 
@@ -249,6 +253,8 @@ class SubcortexConfig:
                 "timeout_seconds": self.timeout_seconds,
                 "keep_alive": self.keep_alive or None,
                 "default_num_ctx": self.default_num_ctx,
+                "temperature": self.temperature,
+                "seed": self.seed,
                 "default_max_tokens": self.default_max_tokens,
                 "max_output_tokens": self.max_output_tokens,
             },
@@ -356,6 +362,14 @@ def load_config(
     raw_num_ctx = pick("SUBCORTEX_DEFAULT_NUM_CTX", sec_backend, "default_num_ctx", None)
     parsed_num_ctx = _parse_int(raw_num_ctx, 0)
     default_num_ctx: int | None = parsed_num_ctx if parsed_num_ctx > 0 else None
+    raw_temp = pick("SUBCORTEX_TEMPERATURE", sec_backend, "temperature", None)
+    temperature: float | None = None
+    if raw_temp is not None and str(raw_temp).strip() != "":
+        temperature = min(2.0, max(0.0, _parse_float(raw_temp, 0.0)))
+    raw_seed = pick("SUBCORTEX_SEED", sec_backend, "seed", None)
+    seed: int | None = None
+    if raw_seed is not None and str(raw_seed).strip() != "":
+        seed = _parse_int(raw_seed, 0)
 
     default_max_tokens = max(
         1,
@@ -510,6 +524,8 @@ def load_config(
         timeout_seconds=timeout_seconds,
         keep_alive=keep_alive,
         default_num_ctx=default_num_ctx,
+        temperature=temperature,
+        seed=seed,
         default_max_tokens=default_max_tokens,
         max_output_tokens=max_output_tokens,
         allowed_dirs=allowed_dirs,

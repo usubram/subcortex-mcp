@@ -1,0 +1,882 @@
+2026-03-03T01:00:00.025Z INFO  [recon-main] reconciliation start day=2026-03-02 source=processor-export-0302.csv
+2026-03-03T01:00:00.051Z INFO  [recon-main] loaded catalog skus=6 regions=4 tax_table=2026-01
+2026-03-03T01:00:00.504Z DEBUG [recon-3] quote order=ORD-20260302-00001 sku=LAMP qty=20 region=US-CA net=741.00
+2026-03-03T01:00:01.126Z WARN  [recon-3] processor latency order=ORD-20260302-00001 ms=1094 retry=1
+2026-03-03T01:00:01.548Z INFO  [recon-3] match order=ORD-20260302-00001 net=741.00
+2026-03-03T01:00:01.783Z DEBUG [recon-1] quote order=ORD-20260302-00002 sku=CABLE qty=9 region=DE net=109.35
+2026-03-03T01:00:02.002Z INFO  [recon-1] match order=ORD-20260302-00002 net=109.35
+2026-03-03T01:00:02.110Z DEBUG [recon-3] quote order=ORD-20260302-00003 sku=CABLE qty=10 region=FR net=121.50
+2026-03-03T01:00:02.492Z ERROR [recon-3] MISMATCH order=ORD-20260302-00003 sku=CABLE qty=10 region=FR ours.net=121.50 processor.net=115.43 delta=6.07 kind=net_high
+2026-03-03T01:00:03.194Z DEBUG [recon-1] quote order=ORD-20260302-00004 sku=BOOK qty=11 region=US-CA net=52.15
+2026-03-03T01:00:03.291Z INFO  [recon-1] match order=ORD-20260302-00004 net=52.15
+2026-03-03T01:00:04.021Z DEBUG [recon-2] quote order=ORD-20260302-00005 sku=BOOK qty=10 region=FR net=49.90
+2026-03-03T01:00:04.772Z ERROR [recon-2] MISMATCH order=ORD-20260302-00005 sku=BOOK qty=10 region=FR ours.net=49.90 processor.net=47.41 delta=2.49 kind=net_high
+2026-03-03T01:00:04.798Z DEBUG [recon-2] quote order=ORD-20260302-00006 sku=LAMP qty=9 region=US-NY net=351.00
+2026-03-03T01:00:05.104Z INFO  [recon-2] match order=ORD-20260302-00006 net=351.00
+2026-03-03T01:00:05.167Z DEBUG [recon-1] quote order=ORD-20260302-00007 sku=LAMP qty=1 region=US-NY net=39.00
+2026-03-03T01:00:05.464Z INFO  [recon-1] match order=ORD-20260302-00007 net=39.00
+2026-03-03T01:00:06.208Z DEBUG [recon-2] quote order=ORD-20260302-00008 sku=CABLE qty=9 region=US-NY net=109.35
+2026-03-03T01:00:06.355Z INFO  [recon-2] match order=ORD-20260302-00008 net=109.35
+2026-03-03T01:00:07.094Z DEBUG [recon-2] quote order=ORD-20260302-00009 sku=PEN qty=1 region=US-NY net=1.35
+2026-03-03T01:00:07.661Z INFO  [recon-2] match order=ORD-20260302-00009 net=1.35
+2026-03-03T01:00:08.049Z DEBUG [recon-3] quote order=ORD-20260302-00010 sku=BOOK qty=10 region=DE net=49.90
+2026-03-03T01:00:08.052Z ERROR [recon-3] MISMATCH order=ORD-20260302-00010 sku=BOOK qty=10 region=DE ours.net=49.90 processor.net=47.41 delta=2.49 kind=net_high
+2026-03-03T01:00:08.663Z DEBUG [recon-3] quote order=ORD-20260302-00011 sku=PEN qty=3 region=US-CA net=4.05
+2026-03-03T01:00:09.265Z INFO  [recon-3] match order=ORD-20260302-00011 net=4.05
+2026-03-03T01:00:09.824Z DEBUG [recon-3] quote order=ORD-20260302-00012 sku=TAPE qty=9 region=US-CA net=18.90
+2026-03-03T01:00:10.558Z INFO  [recon-3] match order=ORD-20260302-00012 net=18.90
+2026-03-03T01:00:10.804Z DEBUG [recon-1] quote order=ORD-20260302-00013 sku=PEN qty=12 region=DE net=15.39
+2026-03-03T01:00:11.180Z INFO  [recon-1] match order=ORD-20260302-00013 net=15.39
+2026-03-03T01:00:11.910Z DEBUG [recon-3] quote order=ORD-20260302-00014 sku=LAMP qty=2 region=US-CA net=78.00
+2026-03-03T01:00:12.089Z INFO  [recon-3] match order=ORD-20260302-00014 net=78.00
+2026-03-03T01:00:12.316Z DEBUG [recon-2] quote order=ORD-20260302-00015 sku=CABLE qty=12 region=US-CA net=138.51
+2026-03-03T01:00:12.404Z INFO  [recon-2] match order=ORD-20260302-00015 net=138.51
+2026-03-03T01:00:13.007Z DEBUG [recon-2] quote order=ORD-20260302-00016 sku=PEN qty=1 region=DE net=1.35
+2026-03-03T01:00:13.682Z INFO  [recon-2] match order=ORD-20260302-00016 net=1.35
+2026-03-03T01:00:13.870Z DEBUG [recon-2] quote order=ORD-20260302-00017 sku=TAPE qty=1 region=US-NY net=2.10
+2026-03-03T01:00:14.733Z INFO  [recon-2] match order=ORD-20260302-00017 net=2.10
+2026-03-03T01:00:14.815Z DEBUG [recon-1] quote order=ORD-20260302-00018 sku=TAPE qty=1 region=FR net=2.10
+2026-03-03T01:00:14.940Z INFO  [recon-1] match order=ORD-20260302-00018 net=2.10
+2026-03-03T01:00:15.467Z DEBUG [recon-3] quote order=ORD-20260302-00019 sku=MUG qty=9 region=DE net=74.70
+2026-03-03T01:00:15.730Z INFO  [recon-3] match order=ORD-20260302-00019 net=74.70
+2026-03-03T01:00:16.549Z DEBUG [recon-3] quote order=ORD-20260302-00020 sku=TAPE qty=10 region=US-CA net=21.00
+2026-03-03T01:00:17.341Z ERROR [recon-3] MISMATCH order=ORD-20260302-00020 sku=TAPE qty=10 region=US-CA ours.net=21.00 processor.net=19.95 delta=1.05 kind=net_high
+2026-03-03T01:00:17.359Z DEBUG [recon-1] quote order=ORD-20260302-00021 sku=PEN qty=12 region=US-CA net=15.39
+2026-03-03T01:00:18.068Z WARN  [recon-1] processor latency order=ORD-20260302-00021 ms=2218 retry=1
+2026-03-03T01:00:18.920Z INFO  [recon-1] match order=ORD-20260302-00021 net=15.39
+2026-03-03T01:00:19.117Z DEBUG [recon-1] quote order=ORD-20260302-00022 sku=PEN qty=10 region=DE net=13.50
+2026-03-03T01:00:19.415Z WARN  [recon-1] processor latency order=ORD-20260302-00022 ms=1694 retry=1
+2026-03-03T01:00:20.257Z ERROR [recon-1] MISMATCH order=ORD-20260302-00022 sku=PEN qty=10 region=DE ours.net=13.50 processor.net=12.83 delta=0.67 kind=net_high
+2026-03-03T01:00:20.913Z DEBUG [recon-3] quote order=ORD-20260302-00023 sku=LAMP qty=20 region=DE net=741.00
+2026-03-03T01:00:21.777Z INFO  [recon-3] match order=ORD-20260302-00023 net=741.00
+2026-03-03T01:00:22.075Z DEBUG [recon-3] quote order=ORD-20260302-00024 sku=PEN qty=5 region=US-NY net=6.75
+2026-03-03T01:00:22.862Z INFO  [recon-3] match order=ORD-20260302-00024 net=6.75
+2026-03-03T01:00:23.746Z DEBUG [recon-3] quote order=ORD-20260302-00025 sku=TAPE qty=12 region=DE net=23.94
+2026-03-03T01:00:23.826Z INFO  [recon-3] match order=ORD-20260302-00025 net=23.94
+2026-03-03T01:00:24.147Z DEBUG [recon-3] quote order=ORD-20260302-00026 sku=CABLE qty=4 region=DE net=48.60
+2026-03-03T01:00:24.565Z INFO  [recon-3] match order=ORD-20260302-00026 net=48.60
+2026-03-03T01:00:25.068Z DEBUG [recon-3] quote order=ORD-20260302-00027 sku=TAPE qty=5 region=FR net=10.50
+2026-03-03T01:00:25.349Z INFO  [recon-3] match order=ORD-20260302-00027 net=10.50
+2026-03-03T01:00:25.661Z DEBUG [recon-3] quote order=ORD-20260302-00028 sku=MUG qty=11 region=US-CA net=86.73
+2026-03-03T01:00:26.304Z ERROR [recon-3] MISMATCH order=ORD-20260302-00028 sku=MUG qty=11 region=US-CA ours.net=86.73 processor.net=86.74 delta=-0.01 kind=net_low
+2026-03-03T01:00:26.627Z DEBUG [recon-3] quote order=ORD-20260302-00029 sku=MUG qty=9 region=US-CA net=74.70
+2026-03-03T01:00:26.764Z INFO  [recon-3] match order=ORD-20260302-00029 net=74.70
+2026-03-03T01:00:27.660Z DEBUG [recon-1] quote order=ORD-20260302-00030 sku=MUG qty=5 region=FR net=41.50
+2026-03-03T01:00:28.137Z INFO  [recon-1] match order=ORD-20260302-00030 net=41.50
+2026-03-03T01:00:28.253Z DEBUG [recon-3] quote order=ORD-20260302-00031 sku=PEN qty=1 region=US-CA net=1.35
+2026-03-03T01:00:28.560Z INFO  [recon-3] match order=ORD-20260302-00031 net=1.35
+2026-03-03T01:00:29.030Z DEBUG [recon-2] quote order=ORD-20260302-00032 sku=LAMP qty=12 region=FR net=444.60
+2026-03-03T01:00:29.403Z INFO  [recon-2] match order=ORD-20260302-00032 net=444.60
+2026-03-03T01:00:29.706Z DEBUG [recon-3] quote order=ORD-20260302-00033 sku=MUG qty=9 region=DE net=74.70
+2026-03-03T01:00:30.455Z INFO  [recon-3] match order=ORD-20260302-00033 net=74.70
+2026-03-03T01:00:31.114Z DEBUG [recon-2] quote order=ORD-20260302-00034 sku=LAMP qty=10 region=US-CA net=390.00
+2026-03-03T01:00:31.485Z ERROR [recon-2] MISMATCH order=ORD-20260302-00034 sku=LAMP qty=10 region=US-CA ours.net=390.00 processor.net=370.50 delta=19.50 kind=net_high
+2026-03-03T01:00:31.492Z DEBUG [recon-2] quote order=ORD-20260302-00035 sku=TAPE qty=5 region=US-CA net=10.50
+2026-03-03T01:00:31.750Z INFO  [recon-2] match order=ORD-20260302-00035 net=10.50
+2026-03-03T01:00:32.353Z DEBUG [recon-1] quote order=ORD-20260302-00036 sku=TAPE qty=1 region=DE net=2.10
+2026-03-03T01:00:32.650Z INFO  [recon-1] match order=ORD-20260302-00036 net=2.10
+2026-03-03T01:00:33.087Z DEBUG [recon-3] quote order=ORD-20260302-00037 sku=PEN qty=3 region=US-NY net=4.05
+2026-03-03T01:00:33.655Z INFO  [recon-3] match order=ORD-20260302-00037 net=4.05
+2026-03-03T01:00:33.764Z DEBUG [recon-2] quote order=ORD-20260302-00038 sku=PEN qty=1 region=FR net=1.35
+2026-03-03T01:00:34.316Z INFO  [recon-2] match order=ORD-20260302-00038 net=1.35
+2026-03-03T01:00:34.936Z DEBUG [recon-2] quote order=ORD-20260302-00039 sku=MUG qty=11 region=DE net=86.73
+2026-03-03T01:00:35.571Z ERROR [recon-2] MISMATCH order=ORD-20260302-00039 sku=MUG qty=11 region=DE ours.net=86.73 processor.net=86.74 delta=-0.01 kind=net_low
+2026-03-03T01:00:36.098Z DEBUG [recon-1] quote order=ORD-20260302-00040 sku=BOOK qty=9 region=US-CA net=44.91
+2026-03-03T01:00:36.501Z INFO  [recon-1] match order=ORD-20260302-00040 net=44.91
+2026-03-03T01:00:36.640Z DEBUG [recon-1] quote order=ORD-20260302-00041 sku=TAPE qty=1 region=DE net=2.10
+2026-03-03T01:00:37.286Z WARN  [recon-1] processor latency order=ORD-20260302-00041 ms=2166 retry=1
+2026-03-03T01:00:37.358Z INFO  [recon-1] match order=ORD-20260302-00041 net=2.10
+2026-03-03T01:00:38.163Z DEBUG [recon-1] quote order=ORD-20260302-00042 sku=BOOK qty=5 region=FR net=24.95
+2026-03-03T01:00:38.683Z INFO  [recon-1] match order=ORD-20260302-00042 net=24.95
+2026-03-03T01:00:38.774Z DEBUG [recon-1] quote order=ORD-20260302-00043 sku=BOOK qty=11 region=US-NY net=52.15
+2026-03-03T01:00:39.239Z INFO  [recon-1] match order=ORD-20260302-00043 net=52.15
+2026-03-03T01:00:39.853Z DEBUG [recon-1] quote order=ORD-20260302-00044 sku=PEN qty=9 region=US-NY net=12.15
+2026-03-03T01:00:40.013Z INFO  [recon-1] match order=ORD-20260302-00044 net=12.15
+2026-03-03T01:00:40.309Z DEBUG [recon-2] quote order=ORD-20260302-00045 sku=BOOK qty=20 region=FR net=94.81
+2026-03-03T01:00:40.711Z INFO  [recon-2] match order=ORD-20260302-00045 net=94.81
+2026-03-03T01:00:41.600Z DEBUG [recon-3] quote order=ORD-20260302-00046 sku=TAPE qty=10 region=US-NY net=21.00
+2026-03-03T01:00:42.429Z ERROR [recon-3] MISMATCH order=ORD-20260302-00046 sku=TAPE qty=10 region=US-NY ours.net=21.00 processor.net=19.95 delta=1.05 kind=net_high
+2026-03-03T01:00:42.490Z DEBUG [recon-3] quote order=ORD-20260302-00047 sku=MUG qty=20 region=DE net=157.70
+2026-03-03T01:00:42.603Z INFO  [recon-3] match order=ORD-20260302-00047 net=157.70
+2026-03-03T01:00:43.202Z DEBUG [recon-3] quote order=ORD-20260302-00048 sku=CABLE qty=1 region=US-CA net=12.15
+2026-03-03T01:00:43.973Z INFO  [recon-3] match order=ORD-20260302-00048 net=12.15
+2026-03-03T01:00:44.500Z DEBUG [recon-2] quote order=ORD-20260302-00049 sku=MUG qty=5 region=US-CA net=41.50
+2026-03-03T01:00:45.343Z WARN  [recon-2] processor latency order=ORD-20260302-00049 ms=2652 retry=1
+2026-03-03T01:00:46.234Z INFO  [recon-2] match order=ORD-20260302-00049 net=41.50
+2026-03-03T01:00:46.393Z DEBUG [recon-1] quote order=ORD-20260302-00050 sku=MUG qty=2 region=US-NY net=16.60
+2026-03-03T01:00:47.289Z INFO  [recon-1] match order=ORD-20260302-00050 net=16.60
+2026-03-03T01:00:47.727Z DEBUG [recon-2] quote order=ORD-20260302-00051 sku=MUG qty=3 region=US-CA net=24.90
+2026-03-03T01:00:48.185Z INFO  [recon-2] match order=ORD-20260302-00051 net=24.90
+2026-03-03T01:00:49.010Z DEBUG [recon-2] quote order=ORD-20260302-00052 sku=LAMP qty=10 region=FR net=390.00
+2026-03-03T01:00:49.558Z ERROR [recon-2] MISMATCH order=ORD-20260302-00052 sku=LAMP qty=10 region=FR ours.net=390.00 processor.net=370.50 delta=19.50 kind=net_high
+2026-03-03T01:00:49.765Z DEBUG [recon-1] quote order=ORD-20260302-00053 sku=PEN qty=1 region=US-CA net=1.35
+2026-03-03T01:00:49.917Z WARN  [recon-1] processor latency order=ORD-20260302-00053 ms=2351 retry=1
+2026-03-03T01:00:50.327Z INFO  [recon-1] match order=ORD-20260302-00053 net=1.35
+2026-03-03T01:00:50.585Z DEBUG [recon-2] quote order=ORD-20260302-00054 sku=BOOK qty=4 region=FR net=19.96
+2026-03-03T01:00:50.859Z INFO  [recon-2] match order=ORD-20260302-00054 net=19.96
+2026-03-03T01:00:51.447Z DEBUG [recon-1] quote order=ORD-20260302-00055 sku=TAPE qty=2 region=US-CA net=4.20
+2026-03-03T01:00:51.973Z INFO  [recon-1] match order=ORD-20260302-00055 net=4.20
+2026-03-03T01:00:52.537Z DEBUG [recon-1] quote order=ORD-20260302-00056 sku=MUG qty=10 region=FR net=83.00
+2026-03-03T01:00:53.090Z ERROR [recon-1] MISMATCH order=ORD-20260302-00056 sku=MUG qty=10 region=FR ours.net=83.00 processor.net=78.85 delta=4.15 kind=net_high
+2026-03-03T01:00:53.250Z DEBUG [recon-1] quote order=ORD-20260302-00057 sku=BOOK qty=9 region=US-NY net=44.91
+2026-03-03T01:00:53.267Z INFO  [recon-1] match order=ORD-20260302-00057 net=44.91
+2026-03-03T01:00:53.693Z DEBUG [recon-2] quote order=ORD-20260302-00058 sku=BOOK qty=20 region=US-CA net=94.81
+2026-03-03T01:00:54.047Z INFO  [recon-2] match order=ORD-20260302-00058 net=94.81
+2026-03-03T01:00:54.095Z DEBUG [recon-2] quote order=ORD-20260302-00059 sku=BOOK qty=1 region=US-CA net=4.99
+2026-03-03T01:00:54.872Z INFO  [recon-2] match order=ORD-20260302-00059 net=4.99
+2026-03-03T01:00:55.209Z DEBUG [recon-2] quote order=ORD-20260302-00060 sku=MUG qty=10 region=FR net=83.00
+2026-03-03T01:00:55.757Z ERROR [recon-2] MISMATCH order=ORD-20260302-00060 sku=MUG qty=10 region=FR ours.net=83.00 processor.net=78.85 delta=4.15 kind=net_high
+2026-03-03T01:00:55.830Z DEBUG [recon-2] quote order=ORD-20260302-00061 sku=PEN qty=2 region=US-CA net=2.70
+2026-03-03T01:00:55.988Z INFO  [recon-2] match order=ORD-20260302-00061 net=2.70
+2026-03-03T01:00:56.633Z DEBUG [recon-1] quote order=ORD-20260302-00062 sku=MUG qty=11 region=US-CA net=86.73
+2026-03-03T01:00:56.879Z ERROR [recon-1] MISMATCH order=ORD-20260302-00062 sku=MUG qty=11 region=US-CA ours.net=86.73 processor.net=86.74 delta=-0.01 kind=net_low
+2026-03-03T01:00:57.708Z DEBUG [recon-3] quote order=ORD-20260302-00063 sku=TAPE qty=20 region=US-CA net=39.90
+2026-03-03T01:00:58.339Z INFO  [recon-3] match order=ORD-20260302-00063 net=39.90
+2026-03-03T01:00:59.137Z DEBUG [recon-3] quote order=ORD-20260302-00064 sku=BOOK qty=1 region=US-CA net=4.99
+2026-03-03T01:00:59.652Z INFO  [recon-3] match order=ORD-20260302-00064 net=4.99
+2026-03-03T01:01:00.018Z DEBUG [recon-3] quote order=ORD-20260302-00065 sku=CABLE qty=11 region=US-NY net=126.97
+2026-03-03T01:01:00.022Z INFO  [recon-3] match order=ORD-20260302-00065 net=126.97
+2026-03-03T01:01:00.243Z DEBUG [recon-3] quote order=ORD-20260302-00066 sku=TAPE qty=1 region=US-NY net=2.10
+2026-03-03T01:01:00.647Z INFO  [recon-3] match order=ORD-20260302-00066 net=2.10
+2026-03-03T01:01:00.767Z DEBUG [recon-1] quote order=ORD-20260302-00067 sku=BOOK qty=12 region=US-CA net=56.89
+2026-03-03T01:01:00.783Z INFO  [recon-1] match order=ORD-20260302-00067 net=56.89
+2026-03-03T01:01:01.513Z DEBUG [recon-2] quote order=ORD-20260302-00068 sku=BOOK qty=20 region=FR net=94.81
+2026-03-03T01:01:01.759Z INFO  [recon-2] match order=ORD-20260302-00068 net=94.81
+2026-03-03T01:01:01.914Z DEBUG [recon-2] quote order=ORD-20260302-00069 sku=LAMP qty=1 region=US-NY net=39.00
+2026-03-03T01:01:02.182Z INFO  [recon-2] match order=ORD-20260302-00069 net=39.00
+2026-03-03T01:01:02.948Z DEBUG [recon-1] quote order=ORD-20260302-00070 sku=PEN qty=10 region=FR net=13.50
+2026-03-03T01:01:03.762Z ERROR [recon-1] MISMATCH order=ORD-20260302-00070 sku=PEN qty=10 region=FR ours.net=13.50 processor.net=12.83 delta=0.67 kind=net_high
+2026-03-03T01:01:04.470Z DEBUG [recon-3] quote order=ORD-20260302-00071 sku=MUG qty=10 region=US-NY net=83.00
+2026-03-03T01:01:04.550Z ERROR [recon-3] MISMATCH order=ORD-20260302-00071 sku=MUG qty=10 region=US-NY ours.net=83.00 processor.net=78.85 delta=4.15 kind=net_high
+2026-03-03T01:01:05.199Z DEBUG [recon-2] quote order=ORD-20260302-00072 sku=LAMP qty=1 region=US-NY net=39.00
+2026-03-03T01:01:05.469Z INFO  [recon-2] match order=ORD-20260302-00072 net=39.00
+2026-03-03T01:01:05.962Z DEBUG [recon-1] quote order=ORD-20260302-00073 sku=CABLE qty=5 region=DE net=60.75
+2026-03-03T01:01:06.451Z INFO  [recon-1] match order=ORD-20260302-00073 net=60.75
+2026-03-03T01:01:07.283Z DEBUG [recon-1] quote order=ORD-20260302-00074 sku=MUG qty=11 region=DE net=86.73
+2026-03-03T01:01:08.030Z ERROR [recon-1] MISMATCH order=ORD-20260302-00074 sku=MUG qty=11 region=DE ours.net=86.73 processor.net=86.74 delta=-0.01 kind=net_low
+2026-03-03T01:01:08.314Z DEBUG [recon-3] quote order=ORD-20260302-00075 sku=LAMP qty=20 region=US-CA net=741.00
+2026-03-03T01:01:09.131Z INFO  [recon-3] match order=ORD-20260302-00075 net=741.00
+2026-03-03T01:01:09.172Z DEBUG [recon-1] quote order=ORD-20260302-00076 sku=LAMP qty=1 region=DE net=39.00
+2026-03-03T01:01:09.208Z INFO  [recon-1] match order=ORD-20260302-00076 net=39.00
+2026-03-03T01:01:09.760Z DEBUG [recon-3] quote order=ORD-20260302-00077 sku=CABLE qty=1 region=FR net=12.15
+2026-03-03T01:01:10.015Z INFO  [recon-3] match order=ORD-20260302-00077 net=12.15
+2026-03-03T01:01:10.751Z DEBUG [recon-2] quote order=ORD-20260302-00078 sku=TAPE qty=10 region=FR net=21.00
+2026-03-03T01:01:10.954Z ERROR [recon-2] MISMATCH order=ORD-20260302-00078 sku=TAPE qty=10 region=FR ours.net=21.00 processor.net=19.95 delta=1.05 kind=net_high
+2026-03-03T01:01:11.128Z DEBUG [recon-3] quote order=ORD-20260302-00079 sku=BOOK qty=1 region=DE net=4.99
+2026-03-03T01:01:11.635Z INFO  [recon-3] match order=ORD-20260302-00079 net=4.99
+2026-03-03T01:01:11.654Z DEBUG [recon-3] quote order=ORD-20260302-00080 sku=PEN qty=5 region=DE net=6.75
+2026-03-03T01:01:12.477Z INFO  [recon-3] match order=ORD-20260302-00080 net=6.75
+2026-03-03T01:01:13.362Z DEBUG [recon-3] quote order=ORD-20260302-00081 sku=LAMP qty=12 region=US-NY net=444.60
+2026-03-03T01:01:13.621Z INFO  [recon-3] match order=ORD-20260302-00081 net=444.60
+2026-03-03T01:01:13.771Z DEBUG [recon-2] quote order=ORD-20260302-00082 sku=TAPE qty=3 region=US-CA net=6.30
+2026-03-03T01:01:14.543Z INFO  [recon-2] match order=ORD-20260302-00082 net=6.30
+2026-03-03T01:01:15.316Z DEBUG [recon-1] quote order=ORD-20260302-00083 sku=TAPE qty=10 region=US-NY net=21.00
+2026-03-03T01:01:15.335Z ERROR [recon-1] MISMATCH order=ORD-20260302-00083 sku=TAPE qty=10 region=US-NY ours.net=21.00 processor.net=19.95 delta=1.05 kind=net_high
+2026-03-03T01:01:15.681Z DEBUG [recon-2] quote order=ORD-20260302-00084 sku=BOOK qty=5 region=US-CA net=24.95
+2026-03-03T01:01:15.692Z INFO  [recon-2] match order=ORD-20260302-00084 net=24.95
+2026-03-03T01:01:16.304Z DEBUG [recon-2] quote order=ORD-20260302-00085 sku=CABLE qty=1 region=US-CA net=12.15
+2026-03-03T01:01:17.164Z INFO  [recon-2] match order=ORD-20260302-00085 net=12.15
+2026-03-03T01:01:17.300Z DEBUG [recon-3] quote order=ORD-20260302-00086 sku=CABLE qty=12 region=FR net=138.51
+2026-03-03T01:01:17.794Z INFO  [recon-3] match order=ORD-20260302-00086 net=138.51
+2026-03-03T01:01:18.463Z DEBUG [recon-3] quote order=ORD-20260302-00087 sku=TAPE qty=12 region=FR net=23.94
+2026-03-03T01:01:19.172Z INFO  [recon-3] match order=ORD-20260302-00087 net=23.94
+2026-03-03T01:01:19.928Z DEBUG [recon-1] quote order=ORD-20260302-00088 sku=MUG qty=2 region=US-CA net=16.60
+2026-03-03T01:01:20.376Z INFO  [recon-1] match order=ORD-20260302-00088 net=16.60
+2026-03-03T01:01:20.890Z DEBUG [recon-1] quote order=ORD-20260302-00089 sku=CABLE qty=11 region=FR net=126.97
+2026-03-03T01:01:21.057Z WARN  [recon-1] processor latency order=ORD-20260302-00089 ms=1729 retry=1
+2026-03-03T01:01:21.133Z INFO  [recon-1] match order=ORD-20260302-00089 net=126.97
+2026-03-03T01:01:21.309Z DEBUG [recon-1] quote order=ORD-20260302-00090 sku=PEN qty=20 region=US-NY net=25.65
+2026-03-03T01:01:22.123Z INFO  [recon-1] match order=ORD-20260302-00090 net=25.65
+2026-03-03T01:01:22.810Z DEBUG [recon-3] quote order=ORD-20260302-00091 sku=LAMP qty=1 region=DE net=39.00
+2026-03-03T01:01:22.832Z INFO  [recon-3] match order=ORD-20260302-00091 net=39.00
+2026-03-03T01:01:23.402Z DEBUG [recon-3] quote order=ORD-20260302-00092 sku=MUG qty=11 region=US-CA net=86.73
+2026-03-03T01:01:23.843Z ERROR [recon-3] MISMATCH order=ORD-20260302-00092 sku=MUG qty=11 region=US-CA ours.net=86.73 processor.net=86.74 delta=-0.01 kind=net_low
+2026-03-03T01:01:24.400Z DEBUG [recon-3] quote order=ORD-20260302-00093 sku=TAPE qty=12 region=DE net=23.94
+2026-03-03T01:01:25.201Z INFO  [recon-3] match order=ORD-20260302-00093 net=23.94
+2026-03-03T01:01:25.697Z DEBUG [recon-2] quote order=ORD-20260302-00094 sku=LAMP qty=1 region=DE net=39.00
+2026-03-03T01:01:25.920Z INFO  [recon-2] match order=ORD-20260302-00094 net=39.00
+2026-03-03T01:01:26.200Z DEBUG [recon-2] quote order=ORD-20260302-00095 sku=BOOK qty=9 region=US-CA net=44.91
+2026-03-03T01:01:26.684Z INFO  [recon-2] match order=ORD-20260302-00095 net=44.91
+2026-03-03T01:01:27.152Z DEBUG [recon-2] quote order=ORD-20260302-00096 sku=TAPE qty=2 region=FR net=4.20
+2026-03-03T01:01:27.341Z INFO  [recon-2] match order=ORD-20260302-00096 net=4.20
+2026-03-03T01:01:27.722Z DEBUG [recon-3] quote order=ORD-20260302-00097 sku=CABLE qty=11 region=US-NY net=126.97
+2026-03-03T01:01:28.264Z INFO  [recon-3] match order=ORD-20260302-00097 net=126.97
+2026-03-03T01:01:29.022Z DEBUG [recon-3] quote order=ORD-20260302-00098 sku=BOOK qty=20 region=US-NY net=94.81
+2026-03-03T01:01:29.316Z INFO  [recon-3] match order=ORD-20260302-00098 net=94.81
+2026-03-03T01:01:29.656Z DEBUG [recon-1] quote order=ORD-20260302-00099 sku=BOOK qty=10 region=US-CA net=49.90
+2026-03-03T01:01:30.026Z ERROR [recon-1] MISMATCH order=ORD-20260302-00099 sku=BOOK qty=10 region=US-CA ours.net=49.90 processor.net=47.41 delta=2.49 kind=net_high
+2026-03-03T01:01:30.467Z DEBUG [recon-3] quote order=ORD-20260302-00100 sku=PEN qty=3 region=FR net=4.05
+2026-03-03T01:01:30.991Z INFO  [recon-3] match order=ORD-20260302-00100 net=4.05
+2026-03-03T01:01:31.755Z INFO  [recon-main] progress orders=100 mismatches=20
+2026-03-03T01:01:31.805Z DEBUG [recon-1] quote order=ORD-20260302-00101 sku=TAPE qty=12 region=DE net=23.94
+2026-03-03T01:01:32.513Z INFO  [recon-1] match order=ORD-20260302-00101 net=23.94
+2026-03-03T01:01:33.160Z DEBUG [recon-1] quote order=ORD-20260302-00102 sku=MUG qty=9 region=US-CA net=74.70
+2026-03-03T01:01:33.582Z INFO  [recon-1] match order=ORD-20260302-00102 net=74.70
+2026-03-03T01:01:34.100Z DEBUG [recon-1] quote order=ORD-20260302-00103 sku=PEN qty=9 region=DE net=12.15
+2026-03-03T01:01:34.154Z INFO  [recon-1] match order=ORD-20260302-00103 net=12.15
+2026-03-03T01:01:34.964Z DEBUG [recon-2] quote order=ORD-20260302-00104 sku=PEN qty=10 region=US-CA net=13.50
+2026-03-03T01:01:35.510Z ERROR [recon-2] MISMATCH order=ORD-20260302-00104 sku=PEN qty=10 region=US-CA ours.net=13.50 processor.net=12.83 delta=0.67 kind=net_high
+2026-03-03T01:01:35.571Z DEBUG [recon-3] quote order=ORD-20260302-00105 sku=LAMP qty=2 region=FR net=78.00
+2026-03-03T01:01:36.277Z INFO  [recon-3] match order=ORD-20260302-00105 net=78.00
+2026-03-03T01:01:36.331Z DEBUG [recon-1] quote order=ORD-20260302-00106 sku=TAPE qty=9 region=US-CA net=18.90
+2026-03-03T01:01:36.451Z INFO  [recon-1] match order=ORD-20260302-00106 net=18.90
+2026-03-03T01:01:37.167Z DEBUG [recon-1] quote order=ORD-20260302-00107 sku=LAMP qty=10 region=US-NY net=390.00
+2026-03-03T01:01:37.749Z ERROR [recon-1] MISMATCH order=ORD-20260302-00107 sku=LAMP qty=10 region=US-NY ours.net=390.00 processor.net=370.50 delta=19.50 kind=net_high
+2026-03-03T01:01:37.877Z DEBUG [recon-3] quote order=ORD-20260302-00108 sku=MUG qty=9 region=FR net=74.70
+2026-03-03T01:01:38.665Z INFO  [recon-3] match order=ORD-20260302-00108 net=74.70
+2026-03-03T01:01:39.339Z DEBUG [recon-1] quote order=ORD-20260302-00109 sku=CABLE qty=5 region=DE net=60.75
+2026-03-03T01:01:39.544Z INFO  [recon-1] match order=ORD-20260302-00109 net=60.75
+2026-03-03T01:01:39.701Z DEBUG [recon-1] quote order=ORD-20260302-00110 sku=BOOK qty=3 region=FR net=14.97
+2026-03-03T01:01:39.786Z INFO  [recon-1] match order=ORD-20260302-00110 net=14.97
+2026-03-03T01:01:40.239Z DEBUG [recon-2] quote order=ORD-20260302-00111 sku=CABLE qty=4 region=DE net=48.60
+2026-03-03T01:01:40.914Z INFO  [recon-2] match order=ORD-20260302-00111 net=48.60
+2026-03-03T01:01:41.345Z DEBUG [recon-3] quote order=ORD-20260302-00112 sku=PEN qty=3 region=US-NY net=4.05
+2026-03-03T01:01:42.201Z INFO  [recon-3] match order=ORD-20260302-00112 net=4.05
+2026-03-03T01:01:43.043Z DEBUG [recon-3] quote order=ORD-20260302-00113 sku=CABLE qty=10 region=US-NY net=121.50
+2026-03-03T01:01:43.211Z ERROR [recon-3] MISMATCH order=ORD-20260302-00113 sku=CABLE qty=10 region=US-NY ours.net=121.50 processor.net=115.43 delta=6.07 kind=net_high
+2026-03-03T01:01:43.764Z DEBUG [recon-2] quote order=ORD-20260302-00114 sku=CABLE qty=1 region=US-CA net=12.15
+2026-03-03T01:01:44.296Z INFO  [recon-2] match order=ORD-20260302-00114 net=12.15
+2026-03-03T01:01:44.853Z DEBUG [recon-1] quote order=ORD-20260302-00115 sku=BOOK qty=5 region=FR net=24.95
+2026-03-03T01:01:44.936Z INFO  [recon-1] match order=ORD-20260302-00115 net=24.95
+2026-03-03T01:01:45.759Z DEBUG [recon-2] quote order=ORD-20260302-00116 sku=LAMP qty=20 region=US-NY net=741.00
+2026-03-03T01:01:46.079Z WARN  [recon-2] processor latency order=ORD-20260302-00116 ms=2961 retry=1
+2026-03-03T01:01:46.740Z INFO  [recon-2] match order=ORD-20260302-00116 net=741.00
+2026-03-03T01:01:47.172Z DEBUG [recon-2] quote order=ORD-20260302-00117 sku=PEN qty=2 region=DE net=2.70
+2026-03-03T01:01:47.431Z INFO  [recon-2] match order=ORD-20260302-00117 net=2.70
+2026-03-03T01:01:48.285Z DEBUG [recon-3] quote order=ORD-20260302-00118 sku=CABLE qty=3 region=US-CA net=36.45
+2026-03-03T01:01:49.084Z INFO  [recon-3] match order=ORD-20260302-00118 net=36.45
+2026-03-03T01:01:49.104Z DEBUG [recon-3] quote order=ORD-20260302-00119 sku=BOOK qty=1 region=US-CA net=4.99
+2026-03-03T01:01:49.610Z INFO  [recon-3] match order=ORD-20260302-00119 net=4.99
+2026-03-03T01:01:49.749Z DEBUG [recon-2] quote order=ORD-20260302-00120 sku=PEN qty=12 region=FR net=15.39
+2026-03-03T01:01:50.313Z INFO  [recon-2] match order=ORD-20260302-00120 net=15.39
+2026-03-03T01:01:50.604Z DEBUG [recon-3] quote order=ORD-20260302-00121 sku=CABLE qty=5 region=DE net=60.75
+2026-03-03T01:01:50.739Z INFO  [recon-3] match order=ORD-20260302-00121 net=60.75
+2026-03-03T01:01:50.898Z DEBUG [recon-3] quote order=ORD-20260302-00122 sku=BOOK qty=9 region=US-NY net=44.91
+2026-03-03T01:01:51.002Z WARN  [recon-3] processor latency order=ORD-20260302-00122 ms=2472 retry=1
+2026-03-03T01:01:51.283Z INFO  [recon-3] match order=ORD-20260302-00122 net=44.91
+2026-03-03T01:01:52.115Z DEBUG [recon-1] quote order=ORD-20260302-00123 sku=BOOK qty=10 region=FR net=49.90
+2026-03-03T01:01:52.989Z ERROR [recon-1] MISMATCH order=ORD-20260302-00123 sku=BOOK qty=10 region=FR ours.net=49.90 processor.net=47.41 delta=2.49 kind=net_high
+2026-03-03T01:01:53.253Z DEBUG [recon-2] quote order=ORD-20260302-00124 sku=TAPE qty=1 region=US-CA net=2.10
+2026-03-03T01:01:53.896Z INFO  [recon-2] match order=ORD-20260302-00124 net=2.10
+2026-03-03T01:01:54.218Z DEBUG [recon-1] quote order=ORD-20260302-00125 sku=TAPE qty=1 region=DE net=2.10
+2026-03-03T01:01:55.026Z INFO  [recon-1] match order=ORD-20260302-00125 net=2.10
+2026-03-03T01:01:55.868Z DEBUG [recon-3] quote order=ORD-20260302-00126 sku=PEN qty=11 region=DE net=14.11
+2026-03-03T01:01:56.704Z INFO  [recon-3] match order=ORD-20260302-00126 net=14.11
+2026-03-03T01:01:57.383Z DEBUG [recon-2] quote order=ORD-20260302-00127 sku=BOOK qty=1 region=FR net=4.99
+2026-03-03T01:01:57.844Z INFO  [recon-2] match order=ORD-20260302-00127 net=4.99
+2026-03-03T01:01:58.503Z DEBUG [recon-2] quote order=ORD-20260302-00128 sku=BOOK qty=2 region=US-CA net=9.98
+2026-03-03T01:01:59.249Z INFO  [recon-2] match order=ORD-20260302-00128 net=9.98
+2026-03-03T01:01:59.266Z DEBUG [recon-2] quote order=ORD-20260302-00129 sku=LAMP qty=11 region=US-NY net=407.55
+2026-03-03T01:01:59.622Z INFO  [recon-2] match order=ORD-20260302-00129 net=407.55
+2026-03-03T01:01:59.678Z DEBUG [recon-3] quote order=ORD-20260302-00130 sku=LAMP qty=3 region=US-CA net=117.00
+2026-03-03T01:01:59.997Z INFO  [recon-3] match order=ORD-20260302-00130 net=117.00
+2026-03-03T01:02:00.205Z DEBUG [recon-1] quote order=ORD-20260302-00131 sku=BOOK qty=1 region=DE net=4.99
+2026-03-03T01:02:01.073Z INFO  [recon-1] match order=ORD-20260302-00131 net=4.99
+2026-03-03T01:02:01.368Z DEBUG [recon-1] quote order=ORD-20260302-00132 sku=CABLE qty=3 region=US-NY net=36.45
+2026-03-03T01:02:02.083Z INFO  [recon-1] match order=ORD-20260302-00132 net=36.45
+2026-03-03T01:02:02.606Z DEBUG [recon-3] quote order=ORD-20260302-00133 sku=LAMP qty=10 region=US-NY net=390.00
+2026-03-03T01:02:03.287Z ERROR [recon-3] MISMATCH order=ORD-20260302-00133 sku=LAMP qty=10 region=US-NY ours.net=390.00 processor.net=370.50 delta=19.50 kind=net_high
+2026-03-03T01:02:04.028Z DEBUG [recon-3] quote order=ORD-20260302-00134 sku=CABLE qty=11 region=FR net=126.97
+2026-03-03T01:02:04.269Z WARN  [recon-3] processor latency order=ORD-20260302-00134 ms=1004 retry=1
+2026-03-03T01:02:04.286Z INFO  [recon-3] match order=ORD-20260302-00134 net=126.97
+2026-03-03T01:02:04.667Z DEBUG [recon-2] quote order=ORD-20260302-00135 sku=BOOK qty=5 region=DE net=24.95
+2026-03-03T01:02:05.302Z INFO  [recon-2] match order=ORD-20260302-00135 net=24.95
+2026-03-03T01:02:05.462Z DEBUG [recon-1] quote order=ORD-20260302-00136 sku=BOOK qty=5 region=US-NY net=24.95
+2026-03-03T01:02:05.689Z INFO  [recon-1] match order=ORD-20260302-00136 net=24.95
+2026-03-03T01:02:06.309Z DEBUG [recon-2] quote order=ORD-20260302-00137 sku=BOOK qty=20 region=US-CA net=94.81
+2026-03-03T01:02:06.490Z INFO  [recon-2] match order=ORD-20260302-00137 net=94.81
+2026-03-03T01:02:07.114Z DEBUG [recon-1] quote order=ORD-20260302-00138 sku=CABLE qty=11 region=FR net=126.97
+2026-03-03T01:02:07.928Z INFO  [recon-1] match order=ORD-20260302-00138 net=126.97
+2026-03-03T01:02:08.297Z DEBUG [recon-2] quote order=ORD-20260302-00139 sku=PEN qty=9 region=DE net=12.15
+2026-03-03T01:02:09.098Z INFO  [recon-2] match order=ORD-20260302-00139 net=12.15
+2026-03-03T01:02:09.458Z DEBUG [recon-3] quote order=ORD-20260302-00140 sku=CABLE qty=10 region=DE net=121.50
+2026-03-03T01:02:09.780Z ERROR [recon-3] MISMATCH order=ORD-20260302-00140 sku=CABLE qty=10 region=DE ours.net=121.50 processor.net=115.43 delta=6.07 kind=net_high
+2026-03-03T01:02:10.181Z DEBUG [recon-3] quote order=ORD-20260302-00141 sku=BOOK qty=9 region=US-CA net=44.91
+2026-03-03T01:02:10.318Z INFO  [recon-3] match order=ORD-20260302-00141 net=44.91
+2026-03-03T01:02:10.754Z DEBUG [recon-2] quote order=ORD-20260302-00142 sku=CABLE qty=12 region=US-NY net=138.51
+2026-03-03T01:02:11.631Z INFO  [recon-2] match order=ORD-20260302-00142 net=138.51
+2026-03-03T01:02:11.796Z DEBUG [recon-2] quote order=ORD-20260302-00143 sku=PEN qty=3 region=FR net=4.05
+2026-03-03T01:02:12.493Z INFO  [recon-2] match order=ORD-20260302-00143 net=4.05
+2026-03-03T01:02:12.790Z DEBUG [recon-2] quote order=ORD-20260302-00144 sku=TAPE qty=12 region=FR net=23.94
+2026-03-03T01:02:13.136Z INFO  [recon-2] match order=ORD-20260302-00144 net=23.94
+2026-03-03T01:02:13.932Z DEBUG [recon-3] quote order=ORD-20260302-00145 sku=BOOK qty=2 region=US-CA net=9.98
+2026-03-03T01:02:14.645Z INFO  [recon-3] match order=ORD-20260302-00145 net=9.98
+2026-03-03T01:02:15.001Z DEBUG [recon-3] quote order=ORD-20260302-00146 sku=CABLE qty=10 region=US-NY net=121.50
+2026-03-03T01:02:15.175Z ERROR [recon-3] MISMATCH order=ORD-20260302-00146 sku=CABLE qty=10 region=US-NY ours.net=121.50 processor.net=115.43 delta=6.07 kind=net_high
+2026-03-03T01:02:15.390Z DEBUG [recon-3] quote order=ORD-20260302-00147 sku=CABLE qty=11 region=FR net=126.97
+2026-03-03T01:02:15.707Z INFO  [recon-3] match order=ORD-20260302-00147 net=126.97
+2026-03-03T01:02:15.818Z DEBUG [recon-2] quote order=ORD-20260302-00148 sku=TAPE qty=1 region=DE net=2.10
+2026-03-03T01:02:16.661Z INFO  [recon-2] match order=ORD-20260302-00148 net=2.10
+2026-03-03T01:02:16.709Z DEBUG [recon-2] quote order=ORD-20260302-00149 sku=MUG qty=10 region=US-CA net=83.00
+2026-03-03T01:02:17.602Z ERROR [recon-2] MISMATCH order=ORD-20260302-00149 sku=MUG qty=10 region=US-CA ours.net=83.00 processor.net=78.85 delta=4.15 kind=net_high
+2026-03-03T01:02:18.325Z DEBUG [recon-2] quote order=ORD-20260302-00150 sku=BOOK qty=12 region=US-NY net=56.89
+2026-03-03T01:02:18.983Z INFO  [recon-2] match order=ORD-20260302-00150 net=56.89
+2026-03-03T01:02:19.551Z DEBUG [recon-1] quote order=ORD-20260302-00151 sku=CABLE qty=2 region=DE net=24.30
+2026-03-03T01:02:19.918Z INFO  [recon-1] match order=ORD-20260302-00151 net=24.30
+2026-03-03T01:02:20.632Z DEBUG [recon-3] quote order=ORD-20260302-00152 sku=PEN qty=5 region=US-CA net=6.75
+2026-03-03T01:02:21.286Z WARN  [recon-3] processor latency order=ORD-20260302-00152 ms=2742 retry=1
+2026-03-03T01:02:21.755Z INFO  [recon-3] match order=ORD-20260302-00152 net=6.75
+2026-03-03T01:02:21.916Z DEBUG [recon-1] quote order=ORD-20260302-00153 sku=CABLE qty=10 region=DE net=121.50
+2026-03-03T01:02:22.681Z ERROR [recon-1] MISMATCH order=ORD-20260302-00153 sku=CABLE qty=10 region=DE ours.net=121.50 processor.net=115.43 delta=6.07 kind=net_high
+2026-03-03T01:02:22.881Z DEBUG [recon-2] quote order=ORD-20260302-00154 sku=TAPE qty=5 region=FR net=10.50
+2026-03-03T01:02:23.504Z INFO  [recon-2] match order=ORD-20260302-00154 net=10.50
+2026-03-03T01:02:24.310Z DEBUG [recon-3] quote order=ORD-20260302-00155 sku=BOOK qty=9 region=US-NY net=44.91
+2026-03-03T01:02:25.142Z INFO  [recon-3] match order=ORD-20260302-00155 net=44.91
+2026-03-03T01:02:25.900Z DEBUG [recon-2] quote order=ORD-20260302-00156 sku=LAMP qty=10 region=US-NY net=390.00
+2026-03-03T01:02:26.270Z ERROR [recon-2] MISMATCH order=ORD-20260302-00156 sku=LAMP qty=10 region=US-NY ours.net=390.00 processor.net=370.50 delta=19.50 kind=net_high
+2026-03-03T01:02:26.664Z DEBUG [recon-2] quote order=ORD-20260302-00157 sku=CABLE qty=10 region=US-NY net=121.50
+2026-03-03T01:02:26.975Z ERROR [recon-2] MISMATCH order=ORD-20260302-00157 sku=CABLE qty=10 region=US-NY ours.net=121.50 processor.net=115.43 delta=6.07 kind=net_high
+2026-03-03T01:02:27.191Z DEBUG [recon-2] quote order=ORD-20260302-00158 sku=MUG qty=9 region=US-CA net=74.70
+2026-03-03T01:02:27.827Z INFO  [recon-2] match order=ORD-20260302-00158 net=74.70
+2026-03-03T01:02:28.260Z DEBUG [recon-2] quote order=ORD-20260302-00159 sku=PEN qty=12 region=US-CA net=15.39
+2026-03-03T01:02:28.687Z INFO  [recon-2] match order=ORD-20260302-00159 net=15.39
+2026-03-03T01:02:28.851Z DEBUG [recon-1] quote order=ORD-20260302-00160 sku=PEN qty=10 region=US-NY net=13.50
+2026-03-03T01:02:29.562Z ERROR [recon-1] MISMATCH order=ORD-20260302-00160 sku=PEN qty=10 region=US-NY ours.net=13.50 processor.net=12.83 delta=0.67 kind=net_high
+2026-03-03T01:02:29.945Z DEBUG [recon-3] quote order=ORD-20260302-00161 sku=CABLE qty=5 region=US-NY net=60.75
+2026-03-03T01:02:30.434Z INFO  [recon-3] match order=ORD-20260302-00161 net=60.75
+2026-03-03T01:02:30.973Z DEBUG [recon-1] quote order=ORD-20260302-00162 sku=PEN qty=11 region=US-CA net=14.11
+2026-03-03T01:02:31.345Z INFO  [recon-1] match order=ORD-20260302-00162 net=14.11
+2026-03-03T01:02:32.061Z DEBUG [recon-1] quote order=ORD-20260302-00163 sku=PEN qty=1 region=DE net=1.35
+2026-03-03T01:02:32.612Z INFO  [recon-1] match order=ORD-20260302-00163 net=1.35
+2026-03-03T01:02:32.622Z DEBUG [recon-3] quote order=ORD-20260302-00164 sku=LAMP qty=12 region=DE net=444.60
+2026-03-03T01:02:33.265Z INFO  [recon-3] match order=ORD-20260302-00164 net=444.60
+2026-03-03T01:02:33.663Z DEBUG [recon-2] quote order=ORD-20260302-00165 sku=LAMP qty=1 region=US-CA net=39.00
+2026-03-03T01:02:34.389Z INFO  [recon-2] match order=ORD-20260302-00165 net=39.00
+2026-03-03T01:02:34.580Z DEBUG [recon-2] quote order=ORD-20260302-00166 sku=PEN qty=10 region=FR net=13.50
+2026-03-03T01:02:34.711Z ERROR [recon-2] MISMATCH order=ORD-20260302-00166 sku=PEN qty=10 region=FR ours.net=13.50 processor.net=12.83 delta=0.67 kind=net_high
+2026-03-03T01:02:35.467Z DEBUG [recon-1] quote order=ORD-20260302-00167 sku=LAMP qty=3 region=US-NY net=117.00
+2026-03-03T01:02:35.767Z INFO  [recon-1] match order=ORD-20260302-00167 net=117.00
+2026-03-03T01:02:36.109Z DEBUG [recon-1] quote order=ORD-20260302-00168 sku=TAPE qty=10 region=US-CA net=21.00
+2026-03-03T01:02:36.827Z WARN  [recon-1] processor latency order=ORD-20260302-00168 ms=1647 retry=1
+2026-03-03T01:02:37.451Z ERROR [recon-1] MISMATCH order=ORD-20260302-00168 sku=TAPE qty=10 region=US-CA ours.net=21.00 processor.net=19.95 delta=1.05 kind=net_high
+2026-03-03T01:02:37.897Z DEBUG [recon-3] quote order=ORD-20260302-00169 sku=LAMP qty=10 region=DE net=390.00
+2026-03-03T01:02:38.051Z ERROR [recon-3] MISMATCH order=ORD-20260302-00169 sku=LAMP qty=10 region=DE ours.net=390.00 processor.net=370.50 delta=19.50 kind=net_high
+2026-03-03T01:02:38.823Z DEBUG [recon-2] quote order=ORD-20260302-00170 sku=MUG qty=10 region=US-CA net=83.00
+2026-03-03T01:02:39.051Z ERROR [recon-2] MISMATCH order=ORD-20260302-00170 sku=MUG qty=10 region=US-CA ours.net=83.00 processor.net=78.85 delta=4.15 kind=net_high
+2026-03-03T01:02:39.146Z DEBUG [recon-3] quote order=ORD-20260302-00171 sku=LAMP qty=3 region=FR net=117.00
+2026-03-03T01:02:39.751Z INFO  [recon-3] match order=ORD-20260302-00171 net=117.00
+2026-03-03T01:02:39.773Z DEBUG [recon-2] quote order=ORD-20260302-00172 sku=LAMP qty=2 region=FR net=78.00
+2026-03-03T01:02:40.438Z INFO  [recon-2] match order=ORD-20260302-00172 net=78.00
+2026-03-03T01:02:40.733Z DEBUG [recon-2] quote order=ORD-20260302-00173 sku=BOOK qty=2 region=US-CA net=9.98
+2026-03-03T01:02:41.211Z INFO  [recon-2] match order=ORD-20260302-00173 net=9.98
+2026-03-03T01:02:41.255Z DEBUG [recon-2] quote order=ORD-20260302-00174 sku=LAMP qty=2 region=DE net=78.00
+2026-03-03T01:02:41.864Z INFO  [recon-2] match order=ORD-20260302-00174 net=78.00
+2026-03-03T01:02:42.408Z DEBUG [recon-2] quote order=ORD-20260302-00175 sku=CABLE qty=5 region=FR net=60.75
+2026-03-03T01:02:42.715Z INFO  [recon-2] match order=ORD-20260302-00175 net=60.75
+2026-03-03T01:02:43.319Z DEBUG [recon-3] quote order=ORD-20260302-00176 sku=TAPE qty=1 region=FR net=2.10
+2026-03-03T01:02:43.397Z INFO  [recon-3] match order=ORD-20260302-00176 net=2.10
+2026-03-03T01:02:43.768Z DEBUG [recon-2] quote order=ORD-20260302-00177 sku=BOOK qty=1 region=US-CA net=4.99
+2026-03-03T01:02:44.144Z INFO  [recon-2] match order=ORD-20260302-00177 net=4.99
+2026-03-03T01:02:44.403Z DEBUG [recon-1] quote order=ORD-20260302-00178 sku=TAPE qty=4 region=FR net=8.40
+2026-03-03T01:02:44.603Z INFO  [recon-1] match order=ORD-20260302-00178 net=8.40
+2026-03-03T01:02:45.191Z DEBUG [recon-3] quote order=ORD-20260302-00179 sku=TAPE qty=10 region=US-CA net=21.00
+2026-03-03T01:02:45.224Z ERROR [recon-3] MISMATCH order=ORD-20260302-00179 sku=TAPE qty=10 region=US-CA ours.net=21.00 processor.net=19.95 delta=1.05 kind=net_high
+2026-03-03T01:02:45.995Z DEBUG [recon-2] quote order=ORD-20260302-00180 sku=TAPE qty=4 region=US-CA net=8.40
+2026-03-03T01:02:46.471Z INFO  [recon-2] match order=ORD-20260302-00180 net=8.40
+2026-03-03T01:02:46.787Z DEBUG [recon-2] quote order=ORD-20260302-00181 sku=BOOK qty=20 region=DE net=94.81
+2026-03-03T01:02:47.126Z INFO  [recon-2] match order=ORD-20260302-00181 net=94.81
+2026-03-03T01:02:47.241Z DEBUG [recon-1] quote order=ORD-20260302-00182 sku=CABLE qty=12 region=FR net=138.51
+2026-03-03T01:02:47.821Z INFO  [recon-1] match order=ORD-20260302-00182 net=138.51
+2026-03-03T01:02:47.862Z DEBUG [recon-3] quote order=ORD-20260302-00183 sku=LAMP qty=3 region=DE net=117.00
+2026-03-03T01:02:48.328Z INFO  [recon-3] match order=ORD-20260302-00183 net=117.00
+2026-03-03T01:02:49.156Z DEBUG [recon-3] quote order=ORD-20260302-00184 sku=PEN qty=10 region=DE net=13.50
+2026-03-03T01:02:49.805Z ERROR [recon-3] MISMATCH order=ORD-20260302-00184 sku=PEN qty=10 region=DE ours.net=13.50 processor.net=12.83 delta=0.67 kind=net_high
+2026-03-03T01:02:50.464Z DEBUG [recon-2] quote order=ORD-20260302-00185 sku=TAPE qty=11 region=US-CA net=21.95
+2026-03-03T01:02:51.302Z INFO  [recon-2] match order=ORD-20260302-00185 net=21.95
+2026-03-03T01:02:51.836Z DEBUG [recon-2] quote order=ORD-20260302-00186 sku=PEN qty=5 region=DE net=6.75
+2026-03-03T01:02:52.516Z INFO  [recon-2] match order=ORD-20260302-00186 net=6.75
+2026-03-03T01:02:53.396Z DEBUG [recon-3] quote order=ORD-20260302-00187 sku=PEN qty=2 region=FR net=2.70
+2026-03-03T01:02:54.115Z INFO  [recon-3] match order=ORD-20260302-00187 net=2.70
+2026-03-03T01:02:55.011Z DEBUG [recon-1] quote order=ORD-20260302-00188 sku=TAPE qty=12 region=DE net=23.94
+2026-03-03T01:02:55.378Z INFO  [recon-1] match order=ORD-20260302-00188 net=23.94
+2026-03-03T01:02:55.726Z DEBUG [recon-1] quote order=ORD-20260302-00189 sku=PEN qty=12 region=FR net=15.39
+2026-03-03T01:02:56.270Z INFO  [recon-1] match order=ORD-20260302-00189 net=15.39
+2026-03-03T01:02:56.981Z DEBUG [recon-3] quote order=ORD-20260302-00190 sku=CABLE qty=1 region=FR net=12.15
+2026-03-03T01:02:57.321Z WARN  [recon-3] processor latency order=ORD-20260302-00190 ms=2949 retry=1
+2026-03-03T01:02:57.937Z INFO  [recon-3] match order=ORD-20260302-00190 net=12.15
+2026-03-03T01:02:58.038Z DEBUG [recon-1] quote order=ORD-20260302-00191 sku=TAPE qty=2 region=US-CA net=4.20
+2026-03-03T01:02:58.085Z INFO  [recon-1] match order=ORD-20260302-00191 net=4.20
+2026-03-03T01:02:58.661Z DEBUG [recon-1] quote order=ORD-20260302-00192 sku=TAPE qty=20 region=US-CA net=39.90
+2026-03-03T01:02:58.940Z INFO  [recon-1] match order=ORD-20260302-00192 net=39.90
+2026-03-03T01:02:58.997Z DEBUG [recon-1] quote order=ORD-20260302-00193 sku=MUG qty=10 region=US-CA net=83.00
+2026-03-03T01:02:59.684Z ERROR [recon-1] MISMATCH order=ORD-20260302-00193 sku=MUG qty=10 region=US-CA ours.net=83.00 processor.net=78.85 delta=4.15 kind=net_high
+2026-03-03T01:03:00.068Z DEBUG [recon-1] quote order=ORD-20260302-00194 sku=PEN qty=4 region=US-NY net=5.40
+2026-03-03T01:03:00.706Z INFO  [recon-1] match order=ORD-20260302-00194 net=5.40
+2026-03-03T01:03:01.142Z DEBUG [recon-2] quote order=ORD-20260302-00195 sku=LAMP qty=10 region=US-CA net=390.00
+2026-03-03T01:03:01.298Z ERROR [recon-2] MISMATCH order=ORD-20260302-00195 sku=LAMP qty=10 region=US-CA ours.net=390.00 processor.net=370.50 delta=19.50 kind=net_high
+2026-03-03T01:03:01.818Z DEBUG [recon-2] quote order=ORD-20260302-00196 sku=BOOK qty=5 region=US-NY net=24.95
+2026-03-03T01:03:02.249Z INFO  [recon-2] match order=ORD-20260302-00196 net=24.95
+2026-03-03T01:03:02.387Z DEBUG [recon-3] quote order=ORD-20260302-00197 sku=LAMP qty=10 region=DE net=390.00
+2026-03-03T01:03:03.122Z ERROR [recon-3] MISMATCH order=ORD-20260302-00197 sku=LAMP qty=10 region=DE ours.net=390.00 processor.net=370.50 delta=19.50 kind=net_high
+2026-03-03T01:03:04.017Z DEBUG [recon-3] quote order=ORD-20260302-00198 sku=PEN qty=10 region=US-CA net=13.50
+2026-03-03T01:03:04.054Z ERROR [recon-3] MISMATCH order=ORD-20260302-00198 sku=PEN qty=10 region=US-CA ours.net=13.50 processor.net=12.83 delta=0.67 kind=net_high
+2026-03-03T01:03:04.866Z DEBUG [recon-3] quote order=ORD-20260302-00199 sku=BOOK qty=10 region=DE net=49.90
+2026-03-03T01:03:05.104Z ERROR [recon-3] MISMATCH order=ORD-20260302-00199 sku=BOOK qty=10 region=DE ours.net=49.90 processor.net=47.41 delta=2.49 kind=net_high
+2026-03-03T01:03:05.972Z DEBUG [recon-3] quote order=ORD-20260302-00200 sku=TAPE qty=1 region=FR net=2.10
+2026-03-03T01:03:06.241Z INFO  [recon-3] match order=ORD-20260302-00200 net=2.10
+2026-03-03T01:03:06.856Z INFO  [recon-main] progress orders=200 mismatches=43
+2026-03-03T01:03:07.073Z DEBUG [recon-1] quote order=ORD-20260302-00201 sku=CABLE qty=5 region=US-CA net=60.75
+2026-03-03T01:03:07.701Z INFO  [recon-1] match order=ORD-20260302-00201 net=60.75
+2026-03-03T01:03:07.921Z DEBUG [recon-1] quote order=ORD-20260302-00202 sku=MUG qty=11 region=US-NY net=86.73
+2026-03-03T01:03:08.604Z ERROR [recon-1] MISMATCH order=ORD-20260302-00202 sku=MUG qty=11 region=US-NY ours.net=86.73 processor.net=86.74 delta=-0.01 kind=net_low
+2026-03-03T01:03:09.215Z DEBUG [recon-3] quote order=ORD-20260302-00203 sku=LAMP qty=20 region=DE net=741.00
+2026-03-03T01:03:09.443Z INFO  [recon-3] match order=ORD-20260302-00203 net=741.00
+2026-03-03T01:03:09.678Z DEBUG [recon-3] quote order=ORD-20260302-00204 sku=TAPE qty=1 region=DE net=2.10
+2026-03-03T01:03:09.915Z INFO  [recon-3] match order=ORD-20260302-00204 net=2.10
+2026-03-03T01:03:10.018Z DEBUG [recon-1] quote order=ORD-20260302-00205 sku=PEN qty=11 region=DE net=14.11
+2026-03-03T01:03:10.477Z INFO  [recon-1] match order=ORD-20260302-00205 net=14.11
+2026-03-03T01:03:11.333Z DEBUG [recon-3] quote order=ORD-20260302-00206 sku=MUG qty=9 region=US-CA net=74.70
+2026-03-03T01:03:11.852Z INFO  [recon-3] match order=ORD-20260302-00206 net=74.70
+2026-03-03T01:03:12.121Z DEBUG [recon-1] quote order=ORD-20260302-00207 sku=MUG qty=12 region=US-CA net=94.62
+2026-03-03T01:03:13.010Z INFO  [recon-1] match order=ORD-20260302-00207 net=94.62
+2026-03-03T01:03:13.326Z DEBUG [recon-3] quote order=ORD-20260302-00208 sku=BOOK qty=10 region=FR net=49.90
+2026-03-03T01:03:14.024Z ERROR [recon-3] MISMATCH order=ORD-20260302-00208 sku=BOOK qty=10 region=FR ours.net=49.90 processor.net=47.41 delta=2.49 kind=net_high
+2026-03-03T01:03:14.638Z DEBUG [recon-2] quote order=ORD-20260302-00209 sku=TAPE qty=2 region=US-CA net=4.20
+2026-03-03T01:03:14.784Z INFO  [recon-2] match order=ORD-20260302-00209 net=4.20
+2026-03-03T01:03:15.198Z DEBUG [recon-1] quote order=ORD-20260302-00210 sku=BOOK qty=3 region=US-NY net=14.97
+2026-03-03T01:03:15.416Z INFO  [recon-1] match order=ORD-20260302-00210 net=14.97
+2026-03-03T01:03:15.854Z DEBUG [recon-3] quote order=ORD-20260302-00211 sku=BOOK qty=5 region=DE net=24.95
+2026-03-03T01:03:15.952Z WARN  [recon-3] processor latency order=ORD-20260302-00211 ms=2479 retry=1
+2026-03-03T01:03:16.498Z INFO  [recon-3] match order=ORD-20260302-00211 net=24.95
+2026-03-03T01:03:17.324Z DEBUG [recon-3] quote order=ORD-20260302-00212 sku=LAMP qty=1 region=FR net=39.00
+2026-03-03T01:03:17.805Z WARN  [recon-3] processor latency order=ORD-20260302-00212 ms=1936 retry=1
+2026-03-03T01:03:18.684Z INFO  [recon-3] match order=ORD-20260302-00212 net=39.00
+2026-03-03T01:03:19.302Z DEBUG [recon-1] quote order=ORD-20260302-00213 sku=CABLE qty=11 region=FR net=126.97
+2026-03-03T01:03:19.452Z INFO  [recon-1] match order=ORD-20260302-00213 net=126.97
+2026-03-03T01:03:19.458Z DEBUG [recon-1] quote order=ORD-20260302-00214 sku=LAMP qty=1 region=DE net=39.00
+2026-03-03T01:03:19.867Z INFO  [recon-1] match order=ORD-20260302-00214 net=39.00
+2026-03-03T01:03:20.037Z DEBUG [recon-3] quote order=ORD-20260302-00215 sku=MUG qty=10 region=US-CA net=83.00
+2026-03-03T01:03:20.327Z ERROR [recon-3] MISMATCH order=ORD-20260302-00215 sku=MUG qty=10 region=US-CA ours.net=83.00 processor.net=78.85 delta=4.15 kind=net_high
+2026-03-03T01:03:21.019Z DEBUG [recon-1] quote order=ORD-20260302-00216 sku=PEN qty=1 region=US-CA net=1.35
+2026-03-03T01:03:21.724Z INFO  [recon-1] match order=ORD-20260302-00216 net=1.35
+2026-03-03T01:03:22.616Z DEBUG [recon-1] quote order=ORD-20260302-00217 sku=MUG qty=10 region=US-NY net=83.00
+2026-03-03T01:03:23.309Z ERROR [recon-1] MISMATCH order=ORD-20260302-00217 sku=MUG qty=10 region=US-NY ours.net=83.00 processor.net=78.85 delta=4.15 kind=net_high
+2026-03-03T01:03:23.339Z DEBUG [recon-1] quote order=ORD-20260302-00218 sku=MUG qty=2 region=DE net=16.60
+2026-03-03T01:03:23.866Z INFO  [recon-1] match order=ORD-20260302-00218 net=16.60
+2026-03-03T01:03:24.334Z DEBUG [recon-2] quote order=ORD-20260302-00219 sku=LAMP qty=1 region=DE net=39.00
+2026-03-03T01:03:25.111Z INFO  [recon-2] match order=ORD-20260302-00219 net=39.00
+2026-03-03T01:03:25.820Z DEBUG [recon-2] quote order=ORD-20260302-00220 sku=TAPE qty=11 region=FR net=21.95
+2026-03-03T01:03:26.134Z INFO  [recon-2] match order=ORD-20260302-00220 net=21.95
+2026-03-03T01:03:26.565Z DEBUG [recon-2] quote order=ORD-20260302-00221 sku=PEN qty=4 region=US-CA net=5.40
+2026-03-03T01:03:27.289Z INFO  [recon-2] match order=ORD-20260302-00221 net=5.40
+2026-03-03T01:03:27.378Z DEBUG [recon-1] quote order=ORD-20260302-00222 sku=TAPE qty=4 region=DE net=8.40
+2026-03-03T01:03:28.253Z INFO  [recon-1] match order=ORD-20260302-00222 net=8.40
+2026-03-03T01:03:28.570Z DEBUG [recon-2] quote order=ORD-20260302-00223 sku=TAPE qty=4 region=US-CA net=8.40
+2026-03-03T01:03:28.994Z INFO  [recon-2] match order=ORD-20260302-00223 net=8.40
+2026-03-03T01:03:29.610Z DEBUG [recon-2] quote order=ORD-20260302-00224 sku=MUG qty=10 region=US-CA net=83.00
+2026-03-03T01:03:29.946Z WARN  [recon-2] processor latency order=ORD-20260302-00224 ms=1548 retry=1
+2026-03-03T01:03:29.963Z ERROR [recon-2] MISMATCH order=ORD-20260302-00224 sku=MUG qty=10 region=US-CA ours.net=83.00 processor.net=78.85 delta=4.15 kind=net_high
+2026-03-03T01:03:30.859Z DEBUG [recon-3] quote order=ORD-20260302-00225 sku=PEN qty=10 region=US-NY net=13.50
+2026-03-03T01:03:31.212Z ERROR [recon-3] MISMATCH order=ORD-20260302-00225 sku=PEN qty=10 region=US-NY ours.net=13.50 processor.net=12.83 delta=0.67 kind=net_high
+2026-03-03T01:03:31.841Z DEBUG [recon-1] quote order=ORD-20260302-00226 sku=TAPE qty=12 region=FR net=23.94
+2026-03-03T01:03:32.001Z INFO  [recon-1] match order=ORD-20260302-00226 net=23.94
+2026-03-03T01:03:32.410Z DEBUG [recon-1] quote order=ORD-20260302-00227 sku=TAPE qty=4 region=DE net=8.40
+2026-03-03T01:03:32.992Z INFO  [recon-1] match order=ORD-20260302-00227 net=8.40
+2026-03-03T01:03:33.762Z DEBUG [recon-2] quote order=ORD-20260302-00228 sku=LAMP qty=11 region=DE net=407.55
+2026-03-03T01:03:34.323Z INFO  [recon-2] match order=ORD-20260302-00228 net=407.55
+2026-03-03T01:03:34.488Z DEBUG [recon-2] quote order=ORD-20260302-00229 sku=CABLE qty=2 region=US-CA net=24.30
+2026-03-03T01:03:34.531Z INFO  [recon-2] match order=ORD-20260302-00229 net=24.30
+2026-03-03T01:03:35.047Z DEBUG [recon-1] quote order=ORD-20260302-00230 sku=PEN qty=10 region=US-NY net=13.50
+2026-03-03T01:03:35.123Z WARN  [recon-1] processor latency order=ORD-20260302-00230 ms=3783 retry=1
+2026-03-03T01:03:35.157Z ERROR [recon-1] MISMATCH order=ORD-20260302-00230 sku=PEN qty=10 region=US-NY ours.net=13.50 processor.net=12.83 delta=0.67 kind=net_high
+2026-03-03T01:03:36.022Z DEBUG [recon-2] quote order=ORD-20260302-00231 sku=CABLE qty=2 region=FR net=24.30
+2026-03-03T01:03:36.696Z WARN  [recon-2] processor latency order=ORD-20260302-00231 ms=3992 retry=1
+2026-03-03T01:03:37.364Z INFO  [recon-2] match order=ORD-20260302-00231 net=24.30
+2026-03-03T01:03:37.382Z DEBUG [recon-1] quote order=ORD-20260302-00232 sku=BOOK qty=5 region=US-NY net=24.95
+2026-03-03T01:03:37.582Z INFO  [recon-1] match order=ORD-20260302-00232 net=24.95
+2026-03-03T01:03:38.301Z DEBUG [recon-3] quote order=ORD-20260302-00233 sku=MUG qty=11 region=DE net=86.73
+2026-03-03T01:03:38.487Z ERROR [recon-3] MISMATCH order=ORD-20260302-00233 sku=MUG qty=11 region=DE ours.net=86.73 processor.net=86.74 delta=-0.01 kind=net_low
+2026-03-03T01:03:39.317Z DEBUG [recon-1] quote order=ORD-20260302-00234 sku=LAMP qty=10 region=DE net=390.00
+2026-03-03T01:03:39.733Z ERROR [recon-1] MISMATCH order=ORD-20260302-00234 sku=LAMP qty=10 region=DE ours.net=390.00 processor.net=370.50 delta=19.50 kind=net_high
+2026-03-03T01:03:39.953Z DEBUG [recon-2] quote order=ORD-20260302-00235 sku=PEN qty=10 region=US-CA net=13.50
+2026-03-03T01:03:40.267Z ERROR [recon-2] MISMATCH order=ORD-20260302-00235 sku=PEN qty=10 region=US-CA ours.net=13.50 processor.net=12.83 delta=0.67 kind=net_high
+2026-03-03T01:03:41.044Z DEBUG [recon-2] quote order=ORD-20260302-00236 sku=PEN qty=1 region=US-CA net=1.35
+2026-03-03T01:03:41.704Z INFO  [recon-2] match order=ORD-20260302-00236 net=1.35
+2026-03-03T01:03:42.569Z DEBUG [recon-3] quote order=ORD-20260302-00237 sku=LAMP qty=12 region=DE net=444.60
+2026-03-03T01:03:42.807Z INFO  [recon-3] match order=ORD-20260302-00237 net=444.60
+2026-03-03T01:03:42.818Z DEBUG [recon-2] quote order=ORD-20260302-00238 sku=LAMP qty=12 region=DE net=444.60
+2026-03-03T01:03:43.564Z INFO  [recon-2] match order=ORD-20260302-00238 net=444.60
+2026-03-03T01:03:44.248Z DEBUG [recon-1] quote order=ORD-20260302-00239 sku=MUG qty=4 region=US-CA net=33.20
+2026-03-03T01:03:44.741Z INFO  [recon-1] match order=ORD-20260302-00239 net=33.20
+2026-03-03T01:03:45.226Z DEBUG [recon-2] quote order=ORD-20260302-00240 sku=LAMP qty=20 region=DE net=741.00
+2026-03-03T01:03:45.541Z INFO  [recon-2] match order=ORD-20260302-00240 net=741.00
+2026-03-03T01:03:45.607Z DEBUG [recon-2] quote order=ORD-20260302-00241 sku=BOOK qty=12 region=DE net=56.89
+2026-03-03T01:03:46.088Z INFO  [recon-2] match order=ORD-20260302-00241 net=56.89
+2026-03-03T01:03:46.125Z DEBUG [recon-3] quote order=ORD-20260302-00242 sku=PEN qty=10 region=DE net=13.50
+2026-03-03T01:03:46.159Z ERROR [recon-3] MISMATCH order=ORD-20260302-00242 sku=PEN qty=10 region=DE ours.net=13.50 processor.net=12.83 delta=0.67 kind=net_high
+2026-03-03T01:03:46.413Z DEBUG [recon-1] quote order=ORD-20260302-00243 sku=TAPE qty=1 region=FR net=2.10
+2026-03-03T01:03:46.958Z INFO  [recon-1] match order=ORD-20260302-00243 net=2.10
+2026-03-03T01:03:47.364Z DEBUG [recon-2] quote order=ORD-20260302-00244 sku=TAPE qty=1 region=US-CA net=2.10
+2026-03-03T01:03:47.724Z INFO  [recon-2] match order=ORD-20260302-00244 net=2.10
+2026-03-03T01:03:48.384Z DEBUG [recon-1] quote order=ORD-20260302-00245 sku=MUG qty=12 region=US-CA net=94.62
+2026-03-03T01:03:48.823Z INFO  [recon-1] match order=ORD-20260302-00245 net=94.62
+2026-03-03T01:03:49.352Z DEBUG [recon-3] quote order=ORD-20260302-00246 sku=LAMP qty=9 region=US-NY net=351.00
+2026-03-03T01:03:49.646Z INFO  [recon-3] match order=ORD-20260302-00246 net=351.00
+2026-03-03T01:03:50.118Z DEBUG [recon-3] quote order=ORD-20260302-00247 sku=PEN qty=3 region=FR net=4.05
+2026-03-03T01:03:50.337Z WARN  [recon-3] processor latency order=ORD-20260302-00247 ms=3971 retry=1
+2026-03-03T01:03:50.533Z INFO  [recon-3] match order=ORD-20260302-00247 net=4.05
+2026-03-03T01:03:51.080Z DEBUG [recon-2] quote order=ORD-20260302-00248 sku=TAPE qty=20 region=FR net=39.90
+2026-03-03T01:03:51.487Z WARN  [recon-2] processor latency order=ORD-20260302-00248 ms=2871 retry=1
+2026-03-03T01:03:52.004Z INFO  [recon-2] match order=ORD-20260302-00248 net=39.90
+2026-03-03T01:03:52.698Z DEBUG [recon-3] quote order=ORD-20260302-00249 sku=MUG qty=4 region=US-CA net=33.20
+2026-03-03T01:03:53.259Z INFO  [recon-3] match order=ORD-20260302-00249 net=33.20
+2026-03-03T01:03:53.672Z DEBUG [recon-3] quote order=ORD-20260302-00250 sku=LAMP qty=1 region=US-CA net=39.00
+2026-03-03T01:03:54.415Z INFO  [recon-3] match order=ORD-20260302-00250 net=39.00
+2026-03-03T01:03:54.646Z DEBUG [recon-3] quote order=ORD-20260302-00251 sku=TAPE qty=4 region=DE net=8.40
+2026-03-03T01:03:55.045Z INFO  [recon-3] match order=ORD-20260302-00251 net=8.40
+2026-03-03T01:03:55.795Z DEBUG [recon-3] quote order=ORD-20260302-00252 sku=PEN qty=5 region=US-CA net=6.75
+2026-03-03T01:03:55.989Z INFO  [recon-3] match order=ORD-20260302-00252 net=6.75
+2026-03-03T01:03:56.347Z DEBUG [recon-3] quote order=ORD-20260302-00253 sku=MUG qty=1 region=FR net=8.30
+2026-03-03T01:03:56.476Z INFO  [recon-3] match order=ORD-20260302-00253 net=8.30
+2026-03-03T01:03:56.806Z DEBUG [recon-1] quote order=ORD-20260302-00254 sku=CABLE qty=5 region=US-CA net=60.75
+2026-03-03T01:03:57.384Z INFO  [recon-1] match order=ORD-20260302-00254 net=60.75
+2026-03-03T01:03:57.758Z DEBUG [recon-2] quote order=ORD-20260302-00255 sku=PEN qty=5 region=DE net=6.75
+2026-03-03T01:03:58.411Z INFO  [recon-2] match order=ORD-20260302-00255 net=6.75
+2026-03-03T01:03:58.417Z DEBUG [recon-1] quote order=ORD-20260302-00256 sku=TAPE qty=4 region=DE net=8.40
+2026-03-03T01:03:58.704Z INFO  [recon-1] match order=ORD-20260302-00256 net=8.40
+2026-03-03T01:03:59.496Z DEBUG [recon-3] quote order=ORD-20260302-00257 sku=LAMP qty=5 region=US-NY net=195.00
+2026-03-03T01:04:00.009Z INFO  [recon-3] match order=ORD-20260302-00257 net=195.00
+2026-03-03T01:04:00.905Z DEBUG [recon-2] quote order=ORD-20260302-00258 sku=BOOK qty=1 region=DE net=4.99
+2026-03-03T01:04:01.752Z WARN  [recon-2] processor latency order=ORD-20260302-00258 ms=3529 retry=1
+2026-03-03T01:04:01.785Z INFO  [recon-2] match order=ORD-20260302-00258 net=4.99
+2026-03-03T01:04:02.450Z DEBUG [recon-1] quote order=ORD-20260302-00259 sku=MUG qty=9 region=US-NY net=74.70
+2026-03-03T01:04:02.807Z WARN  [recon-1] processor latency order=ORD-20260302-00259 ms=2497 retry=1
+2026-03-03T01:04:02.947Z INFO  [recon-1] match order=ORD-20260302-00259 net=74.70
+2026-03-03T01:04:03.256Z DEBUG [recon-2] quote order=ORD-20260302-00260 sku=PEN qty=4 region=DE net=5.40
+2026-03-03T01:04:03.511Z INFO  [recon-2] match order=ORD-20260302-00260 net=5.40
+2026-03-03T01:04:03.536Z DEBUG [recon-2] quote order=ORD-20260302-00261 sku=BOOK qty=1 region=US-CA net=4.99
+2026-03-03T01:04:03.555Z WARN  [recon-2] processor latency order=ORD-20260302-00261 ms=843 retry=1
+2026-03-03T01:04:03.723Z INFO  [recon-2] match order=ORD-20260302-00261 net=4.99
+2026-03-03T01:04:04.082Z DEBUG [recon-3] quote order=ORD-20260302-00262 sku=MUG qty=5 region=DE net=41.50
+2026-03-03T01:04:04.637Z INFO  [recon-3] match order=ORD-20260302-00262 net=41.50
+2026-03-03T01:04:05.397Z DEBUG [recon-2] quote order=ORD-20260302-00263 sku=LAMP qty=10 region=FR net=390.00
+2026-03-03T01:04:05.463Z ERROR [recon-2] MISMATCH order=ORD-20260302-00263 sku=LAMP qty=10 region=FR ours.net=390.00 processor.net=370.50 delta=19.50 kind=net_high
+2026-03-03T01:04:05.647Z DEBUG [recon-3] quote order=ORD-20260302-00264 sku=BOOK qty=5 region=US-CA net=24.95
+2026-03-03T01:04:05.949Z INFO  [recon-3] match order=ORD-20260302-00264 net=24.95
+2026-03-03T01:04:06.306Z DEBUG [recon-3] quote order=ORD-20260302-00265 sku=PEN qty=10 region=US-NY net=13.50
+2026-03-03T01:04:06.405Z ERROR [recon-3] MISMATCH order=ORD-20260302-00265 sku=PEN qty=10 region=US-NY ours.net=13.50 processor.net=12.83 delta=0.67 kind=net_high
+2026-03-03T01:04:07.106Z DEBUG [recon-3] quote order=ORD-20260302-00266 sku=BOOK qty=1 region=US-NY net=4.99
+2026-03-03T01:04:07.279Z INFO  [recon-3] match order=ORD-20260302-00266 net=4.99
+2026-03-03T01:04:07.448Z DEBUG [recon-2] quote order=ORD-20260302-00267 sku=CABLE qty=12 region=FR net=138.51
+2026-03-03T01:04:07.973Z INFO  [recon-2] match order=ORD-20260302-00267 net=138.51
+2026-03-03T01:04:08.805Z DEBUG [recon-2] quote order=ORD-20260302-00268 sku=MUG qty=20 region=US-NY net=157.70
+2026-03-03T01:04:09.354Z INFO  [recon-2] match order=ORD-20260302-00268 net=157.70
+2026-03-03T01:04:09.744Z DEBUG [recon-1] quote order=ORD-20260302-00269 sku=BOOK qty=12 region=US-CA net=56.89
+2026-03-03T01:04:10.490Z INFO  [recon-1] match order=ORD-20260302-00269 net=56.89
+2026-03-03T01:04:10.990Z DEBUG [recon-2] quote order=ORD-20260302-00270 sku=LAMP qty=9 region=US-NY net=351.00
+2026-03-03T01:04:11.380Z INFO  [recon-2] match order=ORD-20260302-00270 net=351.00
+2026-03-03T01:04:11.463Z DEBUG [recon-2] quote order=ORD-20260302-00271 sku=LAMP qty=3 region=FR net=117.00
+2026-03-03T01:04:11.976Z INFO  [recon-2] match order=ORD-20260302-00271 net=117.00
+2026-03-03T01:04:12.603Z DEBUG [recon-2] quote order=ORD-20260302-00272 sku=PEN qty=1 region=US-CA net=1.35
+2026-03-03T01:04:12.987Z INFO  [recon-2] match order=ORD-20260302-00272 net=1.35
+2026-03-03T01:04:13.027Z DEBUG [recon-3] quote order=ORD-20260302-00273 sku=MUG qty=4 region=US-CA net=33.20
+2026-03-03T01:04:13.616Z INFO  [recon-3] match order=ORD-20260302-00273 net=33.20
+2026-03-03T01:04:14.248Z DEBUG [recon-1] quote order=ORD-20260302-00274 sku=BOOK qty=5 region=US-NY net=24.95
+2026-03-03T01:04:15.078Z INFO  [recon-1] match order=ORD-20260302-00274 net=24.95
+2026-03-03T01:04:15.391Z DEBUG [recon-1] quote order=ORD-20260302-00275 sku=PEN qty=20 region=US-CA net=25.65
+2026-03-03T01:04:15.990Z INFO  [recon-1] match order=ORD-20260302-00275 net=25.65
+2026-03-03T01:04:16.197Z DEBUG [recon-1] quote order=ORD-20260302-00276 sku=LAMP qty=2 region=DE net=78.00
+2026-03-03T01:04:16.527Z INFO  [recon-1] match order=ORD-20260302-00276 net=78.00
+2026-03-03T01:04:17.185Z DEBUG [recon-2] quote order=ORD-20260302-00277 sku=PEN qty=2 region=US-CA net=2.70
+2026-03-03T01:04:17.679Z INFO  [recon-2] match order=ORD-20260302-00277 net=2.70
+2026-03-03T01:04:18.510Z DEBUG [recon-3] quote order=ORD-20260302-00278 sku=CABLE qty=10 region=US-NY net=121.50
+2026-03-03T01:04:19.201Z WARN  [recon-3] processor latency order=ORD-20260302-00278 ms=2187 retry=1
+2026-03-03T01:04:19.810Z ERROR [recon-3] MISMATCH order=ORD-20260302-00278 sku=CABLE qty=10 region=US-NY ours.net=121.50 processor.net=115.43 delta=6.07 kind=net_high
+2026-03-03T01:04:20.510Z DEBUG [recon-3] quote order=ORD-20260302-00279 sku=BOOK qty=11 region=DE net=52.15
+2026-03-03T01:04:20.736Z INFO  [recon-3] match order=ORD-20260302-00279 net=52.15
+2026-03-03T01:04:20.880Z DEBUG [recon-2] quote order=ORD-20260302-00280 sku=BOOK qty=10 region=US-CA net=49.90
+2026-03-03T01:04:21.752Z ERROR [recon-2] MISMATCH order=ORD-20260302-00280 sku=BOOK qty=10 region=US-CA ours.net=49.90 processor.net=47.41 delta=2.49 kind=net_high
+2026-03-03T01:04:22.144Z DEBUG [recon-1] quote order=ORD-20260302-00281 sku=LAMP qty=4 region=DE net=156.00
+2026-03-03T01:04:22.565Z INFO  [recon-1] match order=ORD-20260302-00281 net=156.00
+2026-03-03T01:04:22.618Z DEBUG [recon-2] quote order=ORD-20260302-00282 sku=CABLE qty=2 region=FR net=24.30
+2026-03-03T01:04:23.373Z INFO  [recon-2] match order=ORD-20260302-00282 net=24.30
+2026-03-03T01:04:23.440Z DEBUG [recon-2] quote order=ORD-20260302-00283 sku=PEN qty=10 region=US-CA net=13.50
+2026-03-03T01:04:23.686Z ERROR [recon-2] MISMATCH order=ORD-20260302-00283 sku=PEN qty=10 region=US-CA ours.net=13.50 processor.net=12.83 delta=0.67 kind=net_high
+2026-03-03T01:04:24.074Z DEBUG [recon-2] quote order=ORD-20260302-00284 sku=MUG qty=10 region=US-NY net=83.00
+2026-03-03T01:04:24.362Z ERROR [recon-2] MISMATCH order=ORD-20260302-00284 sku=MUG qty=10 region=US-NY ours.net=83.00 processor.net=78.85 delta=4.15 kind=net_high
+2026-03-03T01:04:24.970Z DEBUG [recon-3] quote order=ORD-20260302-00285 sku=TAPE qty=10 region=US-NY net=21.00
+2026-03-03T01:04:25.722Z ERROR [recon-3] MISMATCH order=ORD-20260302-00285 sku=TAPE qty=10 region=US-NY ours.net=21.00 processor.net=19.95 delta=1.05 kind=net_high
+2026-03-03T01:04:26.079Z DEBUG [recon-1] quote order=ORD-20260302-00286 sku=PEN qty=5 region=FR net=6.75
+2026-03-03T01:04:26.265Z INFO  [recon-1] match order=ORD-20260302-00286 net=6.75
+2026-03-03T01:04:27.059Z DEBUG [recon-1] quote order=ORD-20260302-00287 sku=PEN qty=10 region=FR net=13.50
+2026-03-03T01:04:27.178Z ERROR [recon-1] MISMATCH order=ORD-20260302-00287 sku=PEN qty=10 region=FR ours.net=13.50 processor.net=12.83 delta=0.67 kind=net_high
+2026-03-03T01:04:27.623Z DEBUG [recon-1] quote order=ORD-20260302-00288 sku=TAPE qty=1 region=DE net=2.10
+2026-03-03T01:04:27.921Z INFO  [recon-1] match order=ORD-20260302-00288 net=2.10
+2026-03-03T01:04:28.089Z DEBUG [recon-2] quote order=ORD-20260302-00289 sku=PEN qty=5 region=US-CA net=6.75
+2026-03-03T01:04:28.892Z INFO  [recon-2] match order=ORD-20260302-00289 net=6.75
+2026-03-03T01:04:29.011Z DEBUG [recon-2] quote order=ORD-20260302-00290 sku=MUG qty=20 region=US-CA net=157.70
+2026-03-03T01:04:29.366Z INFO  [recon-2] match order=ORD-20260302-00290 net=157.70
+2026-03-03T01:04:29.729Z DEBUG [recon-2] quote order=ORD-20260302-00291 sku=BOOK qty=1 region=DE net=4.99
+2026-03-03T01:04:29.990Z INFO  [recon-2] match order=ORD-20260302-00291 net=4.99
+2026-03-03T01:04:30.386Z DEBUG [recon-1] quote order=ORD-20260302-00292 sku=TAPE qty=2 region=FR net=4.20
+2026-03-03T01:04:31.176Z INFO  [recon-1] match order=ORD-20260302-00292 net=4.20
+2026-03-03T01:04:31.761Z DEBUG [recon-1] quote order=ORD-20260302-00293 sku=TAPE qty=9 region=FR net=18.90
+2026-03-03T01:04:31.920Z INFO  [recon-1] match order=ORD-20260302-00293 net=18.90
+2026-03-03T01:04:32.130Z DEBUG [recon-2] quote order=ORD-20260302-00294 sku=TAPE qty=12 region=US-NY net=23.94
+2026-03-03T01:04:32.651Z INFO  [recon-2] match order=ORD-20260302-00294 net=23.94
+2026-03-03T01:04:33.499Z DEBUG [recon-3] quote order=ORD-20260302-00295 sku=TAPE qty=10 region=DE net=21.00
+2026-03-03T01:04:34.096Z ERROR [recon-3] MISMATCH order=ORD-20260302-00295 sku=TAPE qty=10 region=DE ours.net=21.00 processor.net=19.95 delta=1.05 kind=net_high
+2026-03-03T01:04:34.266Z DEBUG [recon-1] quote order=ORD-20260302-00296 sku=MUG qty=20 region=DE net=157.70
+2026-03-03T01:04:34.851Z INFO  [recon-1] match order=ORD-20260302-00296 net=157.70
+2026-03-03T01:04:34.966Z DEBUG [recon-1] quote order=ORD-20260302-00297 sku=LAMP qty=1 region=FR net=39.00
+2026-03-03T01:04:35.485Z INFO  [recon-1] match order=ORD-20260302-00297 net=39.00
+2026-03-03T01:04:35.777Z DEBUG [recon-1] quote order=ORD-20260302-00298 sku=CABLE qty=9 region=DE net=109.35
+2026-03-03T01:04:36.271Z INFO  [recon-1] match order=ORD-20260302-00298 net=109.35
+2026-03-03T01:04:36.275Z DEBUG [recon-1] quote order=ORD-20260302-00299 sku=LAMP qty=1 region=US-CA net=39.00
+2026-03-03T01:04:37.046Z INFO  [recon-1] match order=ORD-20260302-00299 net=39.00
+2026-03-03T01:04:37.346Z DEBUG [recon-3] quote order=ORD-20260302-00300 sku=TAPE qty=5 region=US-NY net=10.50
+2026-03-03T01:04:37.648Z INFO  [recon-3] match order=ORD-20260302-00300 net=10.50
+2026-03-03T01:04:37.834Z INFO  [recon-main] progress orders=300 mismatches=63
+2026-03-03T01:04:37.959Z DEBUG [recon-2] quote order=ORD-20260302-00301 sku=MUG qty=4 region=FR net=33.20
+2026-03-03T01:04:38.353Z INFO  [recon-2] match order=ORD-20260302-00301 net=33.20
+2026-03-03T01:04:39.037Z DEBUG [recon-3] quote order=ORD-20260302-00302 sku=TAPE qty=3 region=DE net=6.30
+2026-03-03T01:04:39.621Z INFO  [recon-3] match order=ORD-20260302-00302 net=6.30
+2026-03-03T01:04:40.008Z DEBUG [recon-1] quote order=ORD-20260302-00303 sku=TAPE qty=4 region=US-CA net=8.40
+2026-03-03T01:04:40.758Z INFO  [recon-1] match order=ORD-20260302-00303 net=8.40
+2026-03-03T01:04:41.227Z DEBUG [recon-1] quote order=ORD-20260302-00304 sku=TAPE qty=12 region=US-CA net=23.94
+2026-03-03T01:04:41.484Z INFO  [recon-1] match order=ORD-20260302-00304 net=23.94
+2026-03-03T01:04:41.844Z DEBUG [recon-2] quote order=ORD-20260302-00305 sku=MUG qty=3 region=US-CA net=24.90
+2026-03-03T01:04:42.078Z INFO  [recon-2] match order=ORD-20260302-00305 net=24.90
+2026-03-03T01:04:42.544Z DEBUG [recon-3] quote order=ORD-20260302-00306 sku=BOOK qty=9 region=US-CA net=44.91
+2026-03-03T01:04:42.798Z INFO  [recon-3] match order=ORD-20260302-00306 net=44.91
+2026-03-03T01:04:42.877Z DEBUG [recon-2] quote order=ORD-20260302-00307 sku=TAPE qty=20 region=US-NY net=39.90
+2026-03-03T01:04:42.998Z INFO  [recon-2] match order=ORD-20260302-00307 net=39.90
+2026-03-03T01:04:43.834Z DEBUG [recon-2] quote order=ORD-20260302-00308 sku=BOOK qty=20 region=DE net=94.81
+2026-03-03T01:04:44.384Z INFO  [recon-2] match order=ORD-20260302-00308 net=94.81
+2026-03-03T01:04:44.976Z DEBUG [recon-2] quote order=ORD-20260302-00309 sku=PEN qty=12 region=US-CA net=15.39
+2026-03-03T01:04:45.687Z INFO  [recon-2] match order=ORD-20260302-00309 net=15.39
+2026-03-03T01:04:45.974Z DEBUG [recon-3] quote order=ORD-20260302-00310 sku=TAPE qty=10 region=FR net=21.00
+2026-03-03T01:04:46.126Z ERROR [recon-3] MISMATCH order=ORD-20260302-00310 sku=TAPE qty=10 region=FR ours.net=21.00 processor.net=19.95 delta=1.05 kind=net_high
+2026-03-03T01:04:46.272Z DEBUG [recon-2] quote order=ORD-20260302-00311 sku=BOOK qty=4 region=DE net=19.96
+2026-03-03T01:04:46.479Z INFO  [recon-2] match order=ORD-20260302-00311 net=19.96
+2026-03-03T01:04:47.244Z DEBUG [recon-3] quote order=ORD-20260302-00312 sku=PEN qty=12 region=FR net=15.39
+2026-03-03T01:04:47.572Z INFO  [recon-3] match order=ORD-20260302-00312 net=15.39
+2026-03-03T01:04:47.975Z DEBUG [recon-3] quote order=ORD-20260302-00313 sku=MUG qty=9 region=US-CA net=74.70
+2026-03-03T01:04:48.145Z INFO  [recon-3] match order=ORD-20260302-00313 net=74.70
+2026-03-03T01:04:48.779Z DEBUG [recon-3] quote order=ORD-20260302-00314 sku=MUG qty=10 region=US-CA net=83.00
+2026-03-03T01:04:48.883Z ERROR [recon-3] MISMATCH order=ORD-20260302-00314 sku=MUG qty=10 region=US-CA ours.net=83.00 processor.net=78.85 delta=4.15 kind=net_high
+2026-03-03T01:04:48.928Z DEBUG [recon-2] quote order=ORD-20260302-00315 sku=MUG qty=2 region=FR net=16.60
+2026-03-03T01:04:49.664Z INFO  [recon-2] match order=ORD-20260302-00315 net=16.60
+2026-03-03T01:04:50.127Z DEBUG [recon-2] quote order=ORD-20260302-00316 sku=MUG qty=10 region=US-CA net=83.00
+2026-03-03T01:04:50.238Z ERROR [recon-2] MISMATCH order=ORD-20260302-00316 sku=MUG qty=10 region=US-CA ours.net=83.00 processor.net=78.85 delta=4.15 kind=net_high
+2026-03-03T01:04:50.483Z DEBUG [recon-3] quote order=ORD-20260302-00317 sku=TAPE qty=11 region=FR net=21.95
+2026-03-03T01:04:51.225Z INFO  [recon-3] match order=ORD-20260302-00317 net=21.95
+2026-03-03T01:04:51.886Z DEBUG [recon-1] quote order=ORD-20260302-00318 sku=MUG qty=3 region=US-NY net=24.90
+2026-03-03T01:04:52.627Z INFO  [recon-1] match order=ORD-20260302-00318 net=24.90
+2026-03-03T01:04:52.779Z DEBUG [recon-1] quote order=ORD-20260302-00319 sku=MUG qty=10 region=US-NY net=83.00
+2026-03-03T01:04:53.090Z ERROR [recon-1] MISMATCH order=ORD-20260302-00319 sku=MUG qty=10 region=US-NY ours.net=83.00 processor.net=78.85 delta=4.15 kind=net_high
+2026-03-03T01:04:53.499Z DEBUG [recon-2] quote order=ORD-20260302-00320 sku=PEN qty=20 region=US-NY net=25.65
+2026-03-03T01:04:53.747Z INFO  [recon-2] match order=ORD-20260302-00320 net=25.65
+2026-03-03T01:04:54.312Z DEBUG [recon-2] quote order=ORD-20260302-00321 sku=PEN qty=9 region=FR net=12.15
+2026-03-03T01:04:54.731Z INFO  [recon-2] match order=ORD-20260302-00321 net=12.15
+2026-03-03T01:04:55.185Z DEBUG [recon-2] quote order=ORD-20260302-00322 sku=CABLE qty=2 region=US-NY net=24.30
+2026-03-03T01:04:55.351Z INFO  [recon-2] match order=ORD-20260302-00322 net=24.30
+2026-03-03T01:04:55.922Z DEBUG [recon-1] quote order=ORD-20260302-00323 sku=LAMP qty=4 region=US-CA net=156.00
+2026-03-03T01:04:56.144Z INFO  [recon-1] match order=ORD-20260302-00323 net=156.00
+2026-03-03T01:04:56.181Z DEBUG [recon-1] quote order=ORD-20260302-00324 sku=TAPE qty=11 region=US-NY net=21.95
+2026-03-03T01:04:56.980Z WARN  [recon-1] processor latency order=ORD-20260302-00324 ms=972 retry=1
+2026-03-03T01:04:57.571Z INFO  [recon-1] match order=ORD-20260302-00324 net=21.95
+2026-03-03T01:04:57.702Z DEBUG [recon-2] quote order=ORD-20260302-00325 sku=TAPE qty=4 region=DE net=8.40
+2026-03-03T01:04:58.161Z INFO  [recon-2] match order=ORD-20260302-00325 net=8.40
+2026-03-03T01:04:58.544Z DEBUG [recon-1] quote order=ORD-20260302-00326 sku=PEN qty=1 region=US-CA net=1.35
+2026-03-03T01:04:58.697Z INFO  [recon-1] match order=ORD-20260302-00326 net=1.35
+2026-03-03T01:04:59.437Z DEBUG [recon-2] quote order=ORD-20260302-00327 sku=MUG qty=12 region=FR net=94.62
+2026-03-03T01:04:59.527Z INFO  [recon-2] match order=ORD-20260302-00327 net=94.62
+2026-03-03T01:04:59.621Z DEBUG [recon-2] quote order=ORD-20260302-00328 sku=PEN qty=10 region=FR net=13.50
+2026-03-03T01:04:59.857Z ERROR [recon-2] MISMATCH order=ORD-20260302-00328 sku=PEN qty=10 region=FR ours.net=13.50 processor.net=12.83 delta=0.67 kind=net_high
+2026-03-03T01:05:00.622Z DEBUG [recon-3] quote order=ORD-20260302-00329 sku=CABLE qty=5 region=US-CA net=60.75
+2026-03-03T01:05:00.853Z INFO  [recon-3] match order=ORD-20260302-00329 net=60.75
+2026-03-03T01:05:01.302Z DEBUG [recon-2] quote order=ORD-20260302-00330 sku=PEN qty=3 region=US-NY net=4.05
+2026-03-03T01:05:01.990Z INFO  [recon-2] match order=ORD-20260302-00330 net=4.05
+2026-03-03T01:05:02.867Z DEBUG [recon-1] quote order=ORD-20260302-00331 sku=BOOK qty=1 region=US-NY net=4.99
+2026-03-03T01:05:03.237Z INFO  [recon-1] match order=ORD-20260302-00331 net=4.99
+2026-03-03T01:05:03.293Z DEBUG [recon-2] quote order=ORD-20260302-00332 sku=LAMP qty=1 region=DE net=39.00
+2026-03-03T01:05:03.470Z INFO  [recon-2] match order=ORD-20260302-00332 net=39.00
+2026-03-03T01:05:03.843Z DEBUG [recon-3] quote order=ORD-20260302-00333 sku=LAMP qty=2 region=US-NY net=78.00
+2026-03-03T01:05:03.857Z INFO  [recon-3] match order=ORD-20260302-00333 net=78.00
+2026-03-03T01:05:04.375Z DEBUG [recon-2] quote order=ORD-20260302-00334 sku=TAPE qty=1 region=DE net=2.10
+2026-03-03T01:05:05.022Z WARN  [recon-2] processor latency order=ORD-20260302-00334 ms=2367 retry=1
+2026-03-03T01:05:05.803Z INFO  [recon-2] match order=ORD-20260302-00334 net=2.10
+2026-03-03T01:05:05.915Z DEBUG [recon-3] quote order=ORD-20260302-00335 sku=LAMP qty=9 region=DE net=351.00
+2026-03-03T01:05:06.381Z INFO  [recon-3] match order=ORD-20260302-00335 net=351.00
+2026-03-03T01:05:06.643Z DEBUG [recon-2] quote order=ORD-20260302-00336 sku=LAMP qty=4 region=US-CA net=156.00
+2026-03-03T01:05:07.487Z INFO  [recon-2] match order=ORD-20260302-00336 net=156.00
+2026-03-03T01:05:08.361Z DEBUG [recon-3] quote order=ORD-20260302-00337 sku=MUG qty=9 region=US-CA net=74.70
+2026-03-03T01:05:09.231Z INFO  [recon-3] match order=ORD-20260302-00337 net=74.70
+2026-03-03T01:05:09.517Z DEBUG [recon-1] quote order=ORD-20260302-00338 sku=MUG qty=10 region=DE net=83.00
+2026-03-03T01:05:10.214Z ERROR [recon-1] MISMATCH order=ORD-20260302-00338 sku=MUG qty=10 region=DE ours.net=83.00 processor.net=78.85 delta=4.15 kind=net_high
+2026-03-03T01:05:10.822Z DEBUG [recon-1] quote order=ORD-20260302-00339 sku=PEN qty=2 region=US-CA net=2.70
+2026-03-03T01:05:11.027Z INFO  [recon-1] match order=ORD-20260302-00339 net=2.70
+2026-03-03T01:05:11.236Z DEBUG [recon-1] quote order=ORD-20260302-00340 sku=TAPE qty=10 region=US-CA net=21.00
+2026-03-03T01:05:11.986Z ERROR [recon-1] MISMATCH order=ORD-20260302-00340 sku=TAPE qty=10 region=US-CA ours.net=21.00 processor.net=19.95 delta=1.05 kind=net_high
+2026-03-03T01:05:12.450Z DEBUG [recon-1] quote order=ORD-20260302-00341 sku=PEN qty=2 region=US-NY net=2.70
+2026-03-03T01:05:13.205Z INFO  [recon-1] match order=ORD-20260302-00341 net=2.70
+2026-03-03T01:05:13.391Z DEBUG [recon-1] quote order=ORD-20260302-00342 sku=MUG qty=10 region=FR net=83.00
+2026-03-03T01:05:13.509Z ERROR [recon-1] MISMATCH order=ORD-20260302-00342 sku=MUG qty=10 region=FR ours.net=83.00 processor.net=78.85 delta=4.15 kind=net_high
+2026-03-03T01:05:14.246Z DEBUG [recon-1] quote order=ORD-20260302-00343 sku=TAPE qty=12 region=DE net=23.94
+2026-03-03T01:05:14.628Z WARN  [recon-1] processor latency order=ORD-20260302-00343 ms=2768 retry=1
+2026-03-03T01:05:15.178Z INFO  [recon-1] match order=ORD-20260302-00343 net=23.94
+2026-03-03T01:05:15.937Z DEBUG [recon-2] quote order=ORD-20260302-00344 sku=BOOK qty=10 region=US-NY net=49.90
+2026-03-03T01:05:16.813Z ERROR [recon-2] MISMATCH order=ORD-20260302-00344 sku=BOOK qty=10 region=US-NY ours.net=49.90 processor.net=47.41 delta=2.49 kind=net_high
+2026-03-03T01:05:17.066Z DEBUG [recon-1] quote order=ORD-20260302-00345 sku=LAMP qty=11 region=DE net=407.55
+2026-03-03T01:05:17.510Z INFO  [recon-1] match order=ORD-20260302-00345 net=407.55
+2026-03-03T01:05:18.289Z DEBUG [recon-3] quote order=ORD-20260302-00346 sku=MUG qty=3 region=DE net=24.90
+2026-03-03T01:05:18.596Z WARN  [recon-3] processor latency order=ORD-20260302-00346 ms=2376 retry=1
+2026-03-03T01:05:19.264Z INFO  [recon-3] match order=ORD-20260302-00346 net=24.90
+2026-03-03T01:05:19.396Z DEBUG [recon-2] quote order=ORD-20260302-00347 sku=CABLE qty=1 region=FR net=12.15
+2026-03-03T01:05:19.736Z INFO  [recon-2] match order=ORD-20260302-00347 net=12.15
+2026-03-03T01:05:19.981Z DEBUG [recon-1] quote order=ORD-20260302-00348 sku=CABLE qty=12 region=DE net=138.51
+2026-03-03T01:05:20.102Z INFO  [recon-1] match order=ORD-20260302-00348 net=138.51
+2026-03-03T01:05:20.202Z DEBUG [recon-2] quote order=ORD-20260302-00349 sku=LAMP qty=12 region=FR net=444.60
+2026-03-03T01:05:20.647Z INFO  [recon-2] match order=ORD-20260302-00349 net=444.60
+2026-03-03T01:05:20.769Z DEBUG [recon-2] quote order=ORD-20260302-00350 sku=MUG qty=1 region=FR net=8.30
+2026-03-03T01:05:21.594Z INFO  [recon-2] match order=ORD-20260302-00350 net=8.30
+2026-03-03T01:05:22.462Z DEBUG [recon-3] quote order=ORD-20260302-00351 sku=CABLE qty=20 region=US-CA net=230.85
+2026-03-03T01:05:22.791Z INFO  [recon-3] match order=ORD-20260302-00351 net=230.85
+2026-03-03T01:05:23.680Z DEBUG [recon-1] quote order=ORD-20260302-00352 sku=TAPE qty=2 region=US-CA net=4.20
+2026-03-03T01:05:23.796Z INFO  [recon-1] match order=ORD-20260302-00352 net=4.20
+2026-03-03T01:05:24.595Z DEBUG [recon-3] quote order=ORD-20260302-00353 sku=BOOK qty=12 region=DE net=56.89
+2026-03-03T01:05:25.300Z INFO  [recon-3] match order=ORD-20260302-00353 net=56.89
+2026-03-03T01:05:25.401Z DEBUG [recon-3] quote order=ORD-20260302-00354 sku=CABLE qty=10 region=FR net=121.50
+2026-03-03T01:05:25.903Z ERROR [recon-3] MISMATCH order=ORD-20260302-00354 sku=CABLE qty=10 region=FR ours.net=121.50 processor.net=115.43 delta=6.07 kind=net_high
+2026-03-03T01:05:26.797Z DEBUG [recon-2] quote order=ORD-20260302-00355 sku=BOOK qty=9 region=US-NY net=44.91
+2026-03-03T01:05:27.547Z INFO  [recon-2] match order=ORD-20260302-00355 net=44.91
+2026-03-03T01:05:27.757Z DEBUG [recon-1] quote order=ORD-20260302-00356 sku=MUG qty=11 region=DE net=86.73
+2026-03-03T01:05:28.346Z WARN  [recon-1] processor latency order=ORD-20260302-00356 ms=1880 retry=1
+2026-03-03T01:05:28.603Z ERROR [recon-1] MISMATCH order=ORD-20260302-00356 sku=MUG qty=11 region=DE ours.net=86.73 processor.net=86.74 delta=-0.01 kind=net_low
+2026-03-03T01:05:29.036Z DEBUG [recon-3] quote order=ORD-20260302-00357 sku=LAMP qty=1 region=FR net=39.00
+2026-03-03T01:05:29.160Z INFO  [recon-3] match order=ORD-20260302-00357 net=39.00
+2026-03-03T01:05:29.805Z DEBUG [recon-2] quote order=ORD-20260302-00358 sku=LAMP qty=11 region=US-NY net=407.55
+2026-03-03T01:05:30.368Z INFO  [recon-2] match order=ORD-20260302-00358 net=407.55
+2026-03-03T01:05:30.919Z DEBUG [recon-1] quote order=ORD-20260302-00359 sku=TAPE qty=9 region=US-CA net=18.90
+2026-03-03T01:05:31.190Z INFO  [recon-1] match order=ORD-20260302-00359 net=18.90
+2026-03-03T01:05:31.420Z DEBUG [recon-1] quote order=ORD-20260302-00360 sku=CABLE qty=20 region=US-NY net=230.85
+2026-03-03T01:05:31.743Z INFO  [recon-1] match order=ORD-20260302-00360 net=230.85
+2026-03-03T01:05:31.968Z DEBUG [recon-1] quote order=ORD-20260302-00361 sku=CABLE qty=12 region=DE net=138.51
+2026-03-03T01:05:32.726Z INFO  [recon-1] match order=ORD-20260302-00361 net=138.51
+2026-03-03T01:05:32.754Z DEBUG [recon-1] quote order=ORD-20260302-00362 sku=LAMP qty=12 region=US-NY net=444.60
+2026-03-03T01:05:33.442Z INFO  [recon-1] match order=ORD-20260302-00362 net=444.60
+2026-03-03T01:05:33.957Z DEBUG [recon-2] quote order=ORD-20260302-00363 sku=BOOK qty=10 region=US-NY net=49.90
+2026-03-03T01:05:33.964Z ERROR [recon-2] MISMATCH order=ORD-20260302-00363 sku=BOOK qty=10 region=US-NY ours.net=49.90 processor.net=47.41 delta=2.49 kind=net_high
+2026-03-03T01:05:34.823Z DEBUG [recon-2] quote order=ORD-20260302-00364 sku=PEN qty=11 region=FR net=14.11
+2026-03-03T01:05:35.368Z INFO  [recon-2] match order=ORD-20260302-00364 net=14.11
+2026-03-03T01:05:35.538Z DEBUG [recon-3] quote order=ORD-20260302-00365 sku=PEN qty=11 region=US-NY net=14.11
+2026-03-03T01:05:35.987Z INFO  [recon-3] match order=ORD-20260302-00365 net=14.11
+2026-03-03T01:05:36.449Z DEBUG [recon-1] quote order=ORD-20260302-00366 sku=LAMP qty=20 region=US-CA net=741.00
+2026-03-03T01:05:36.762Z INFO  [recon-1] match order=ORD-20260302-00366 net=741.00
+2026-03-03T01:05:36.930Z DEBUG [recon-2] quote order=ORD-20260302-00367 sku=BOOK qty=11 region=US-CA net=52.15
+2026-03-03T01:05:37.005Z INFO  [recon-2] match order=ORD-20260302-00367 net=52.15
+2026-03-03T01:05:37.785Z DEBUG [recon-3] quote order=ORD-20260302-00368 sku=TAPE qty=5 region=FR net=10.50
+2026-03-03T01:05:38.009Z WARN  [recon-3] processor latency order=ORD-20260302-00368 ms=847 retry=1
+2026-03-03T01:05:38.399Z INFO  [recon-3] match order=ORD-20260302-00368 net=10.50
+2026-03-03T01:05:39.247Z DEBUG [recon-2] quote order=ORD-20260302-00369 sku=TAPE qty=20 region=DE net=39.90
+2026-03-03T01:05:40.063Z INFO  [recon-2] match order=ORD-20260302-00369 net=39.90
+2026-03-03T01:05:40.094Z DEBUG [recon-3] quote order=ORD-20260302-00370 sku=MUG qty=2 region=FR net=16.60
+2026-03-03T01:05:40.426Z INFO  [recon-3] match order=ORD-20260302-00370 net=16.60
+2026-03-03T01:05:40.974Z DEBUG [recon-1] quote order=ORD-20260302-00371 sku=TAPE qty=4 region=FR net=8.40
+2026-03-03T01:05:41.594Z INFO  [recon-1] match order=ORD-20260302-00371 net=8.40
+2026-03-03T01:05:41.714Z DEBUG [recon-3] quote order=ORD-20260302-00372 sku=BOOK qty=4 region=US-NY net=19.96
+2026-03-03T01:05:41.943Z INFO  [recon-3] match order=ORD-20260302-00372 net=19.96
+2026-03-03T01:05:42.008Z DEBUG [recon-1] quote order=ORD-20260302-00373 sku=CABLE qty=11 region=DE net=126.97
+2026-03-03T01:05:42.367Z INFO  [recon-1] match order=ORD-20260302-00373 net=126.97
+2026-03-03T01:05:42.388Z DEBUG [recon-2] quote order=ORD-20260302-00374 sku=TAPE qty=1 region=US-CA net=2.10
+2026-03-03T01:05:42.568Z INFO  [recon-2] match order=ORD-20260302-00374 net=2.10
+2026-03-03T01:05:43.281Z DEBUG [recon-1] quote order=ORD-20260302-00375 sku=CABLE qty=10 region=US-CA net=121.50
+2026-03-03T01:05:43.718Z ERROR [recon-1] MISMATCH order=ORD-20260302-00375 sku=CABLE qty=10 region=US-CA ours.net=121.50 processor.net=115.43 delta=6.07 kind=net_high
+2026-03-03T01:05:44.242Z DEBUG [recon-3] quote order=ORD-20260302-00376 sku=MUG qty=11 region=US-CA net=86.73
+2026-03-03T01:05:44.253Z ERROR [recon-3] MISMATCH order=ORD-20260302-00376 sku=MUG qty=11 region=US-CA ours.net=86.73 processor.net=86.74 delta=-0.01 kind=net_low
+2026-03-03T01:05:44.736Z DEBUG [recon-3] quote order=ORD-20260302-00377 sku=PEN qty=1 region=FR net=1.35
+2026-03-03T01:05:44.830Z WARN  [recon-3] processor latency order=ORD-20260302-00377 ms=3516 retry=1
+2026-03-03T01:05:45.550Z INFO  [recon-3] match order=ORD-20260302-00377 net=1.35
+2026-03-03T01:05:45.922Z DEBUG [recon-2] quote order=ORD-20260302-00378 sku=BOOK qty=11 region=US-CA net=52.15
+2026-03-03T01:05:46.749Z INFO  [recon-2] match order=ORD-20260302-00378 net=52.15
+2026-03-03T01:05:47.259Z DEBUG [recon-3] quote order=ORD-20260302-00379 sku=MUG qty=3 region=US-NY net=24.90
+2026-03-03T01:05:47.789Z INFO  [recon-3] match order=ORD-20260302-00379 net=24.90
+2026-03-03T01:05:48.510Z DEBUG [recon-1] quote order=ORD-20260302-00380 sku=BOOK qty=4 region=DE net=19.96
+2026-03-03T01:05:48.718Z INFO  [recon-1] match order=ORD-20260302-00380 net=19.96
+2026-03-03T01:05:49.605Z DEBUG [recon-3] quote order=ORD-20260302-00381 sku=CABLE qty=3 region=FR net=36.45
+2026-03-03T01:05:50.048Z INFO  [recon-3] match order=ORD-20260302-00381 net=36.45
+2026-03-03T01:05:50.772Z DEBUG [recon-2] quote order=ORD-20260302-00382 sku=TAPE qty=9 region=DE net=18.90
+2026-03-03T01:05:51.233Z INFO  [recon-2] match order=ORD-20260302-00382 net=18.90
+2026-03-03T01:05:51.540Z DEBUG [recon-1] quote order=ORD-20260302-00383 sku=BOOK qty=1 region=US-CA net=4.99
+2026-03-03T01:05:51.582Z WARN  [recon-1] processor latency order=ORD-20260302-00383 ms=3158 retry=1
+2026-03-03T01:05:51.862Z INFO  [recon-1] match order=ORD-20260302-00383 net=4.99
+2026-03-03T01:05:52.121Z DEBUG [recon-2] quote order=ORD-20260302-00384 sku=BOOK qty=11 region=US-CA net=52.15
+2026-03-03T01:05:53.019Z WARN  [recon-2] processor latency order=ORD-20260302-00384 ms=2575 retry=1
+2026-03-03T01:05:53.587Z INFO  [recon-2] match order=ORD-20260302-00384 net=52.15
+2026-03-03T01:05:54.379Z DEBUG [recon-2] quote order=ORD-20260302-00385 sku=TAPE qty=10 region=FR net=21.00
+2026-03-03T01:05:55.220Z ERROR [recon-2] MISMATCH order=ORD-20260302-00385 sku=TAPE qty=10 region=FR ours.net=21.00 processor.net=19.95 delta=1.05 kind=net_high
+2026-03-03T01:05:55.350Z DEBUG [recon-3] quote order=ORD-20260302-00386 sku=CABLE qty=4 region=US-NY net=48.60
+2026-03-03T01:05:55.505Z INFO  [recon-3] match order=ORD-20260302-00386 net=48.60
+2026-03-03T01:05:56.070Z DEBUG [recon-3] quote order=ORD-20260302-00387 sku=PEN qty=5 region=DE net=6.75
+2026-03-03T01:05:56.727Z INFO  [recon-3] match order=ORD-20260302-00387 net=6.75
+2026-03-03T01:05:57.396Z DEBUG [recon-3] quote order=ORD-20260302-00388 sku=CABLE qty=10 region=US-CA net=121.50
+2026-03-03T01:05:58.257Z ERROR [recon-3] MISMATCH order=ORD-20260302-00388 sku=CABLE qty=10 region=US-CA ours.net=121.50 processor.net=115.43 delta=6.07 kind=net_high
+2026-03-03T01:05:58.638Z DEBUG [recon-2] quote order=ORD-20260302-00389 sku=LAMP qty=10 region=FR net=390.00
+2026-03-03T01:05:59.163Z ERROR [recon-2] MISMATCH order=ORD-20260302-00389 sku=LAMP qty=10 region=FR ours.net=390.00 processor.net=370.50 delta=19.50 kind=net_high
+2026-03-03T01:05:59.335Z DEBUG [recon-1] quote order=ORD-20260302-00390 sku=CABLE qty=4 region=US-NY net=48.60
+2026-03-03T01:05:59.549Z INFO  [recon-1] match order=ORD-20260302-00390 net=48.60
+2026-03-03T01:05:59.738Z DEBUG [recon-2] quote order=ORD-20260302-00391 sku=LAMP qty=11 region=FR net=407.55
+2026-03-03T01:06:00.301Z INFO  [recon-2] match order=ORD-20260302-00391 net=407.55
+2026-03-03T01:06:00.592Z DEBUG [recon-1] quote order=ORD-20260302-00392 sku=BOOK qty=9 region=US-CA net=44.91
+2026-03-03T01:06:01.319Z INFO  [recon-1] match order=ORD-20260302-00392 net=44.91
+2026-03-03T01:06:02.118Z DEBUG [recon-2] quote order=ORD-20260302-00393 sku=PEN qty=4 region=US-NY net=5.40
+2026-03-03T01:06:02.485Z INFO  [recon-2] match order=ORD-20260302-00393 net=5.40
+2026-03-03T01:06:03.284Z DEBUG [recon-3] quote order=ORD-20260302-00394 sku=PEN qty=5 region=US-CA net=6.75
+2026-03-03T01:06:03.860Z WARN  [recon-3] processor latency order=ORD-20260302-00394 ms=3139 retry=1
+2026-03-03T01:06:04.432Z INFO  [recon-3] match order=ORD-20260302-00394 net=6.75
+2026-03-03T01:06:05.248Z DEBUG [recon-3] quote order=ORD-20260302-00395 sku=LAMP qty=11 region=DE net=407.55
+2026-03-03T01:06:05.796Z INFO  [recon-3] match order=ORD-20260302-00395 net=407.55
+2026-03-03T01:06:06.140Z DEBUG [recon-2] quote order=ORD-20260302-00396 sku=LAMP qty=20 region=US-CA net=741.00
+2026-03-03T01:06:07.016Z INFO  [recon-2] match order=ORD-20260302-00396 net=741.00
+2026-03-03T01:06:07.055Z DEBUG [recon-3] quote order=ORD-20260302-00397 sku=PEN qty=12 region=US-CA net=15.39
+2026-03-03T01:06:07.423Z INFO  [recon-3] match order=ORD-20260302-00397 net=15.39
+2026-03-03T01:06:07.614Z DEBUG [recon-3] quote order=ORD-20260302-00398 sku=MUG qty=1 region=US-NY net=8.30
+2026-03-03T01:06:08.016Z INFO  [recon-3] match order=ORD-20260302-00398 net=8.30
+2026-03-03T01:06:08.447Z DEBUG [recon-1] quote order=ORD-20260302-00399 sku=MUG qty=3 region=US-NY net=24.90
+2026-03-03T01:06:09.326Z INFO  [recon-1] match order=ORD-20260302-00399 net=24.90
+2026-03-03T01:06:10.148Z DEBUG [recon-2] quote order=ORD-20260302-00400 sku=LAMP qty=10 region=DE net=390.00
+2026-03-03T01:06:10.469Z ERROR [recon-2] MISMATCH order=ORD-20260302-00400 sku=LAMP qty=10 region=DE ours.net=390.00 processor.net=370.50 delta=19.50 kind=net_high
+2026-03-03T01:06:11.013Z INFO  [recon-main] progress orders=400 mismatches=81
+2026-03-03T01:06:11.482Z DEBUG [recon-3] quote order=ORD-20260302-00401 sku=TAPE qty=11 region=DE net=21.95
+2026-03-03T01:06:11.549Z INFO  [recon-3] match order=ORD-20260302-00401 net=21.95
+2026-03-03T01:06:12.399Z DEBUG [recon-1] quote order=ORD-20260302-00402 sku=LAMP qty=10 region=US-NY net=390.00
+2026-03-03T01:06:12.642Z ERROR [recon-1] MISMATCH order=ORD-20260302-00402 sku=LAMP qty=10 region=US-NY ours.net=390.00 processor.net=370.50 delta=19.50 kind=net_high
+2026-03-03T01:06:12.859Z DEBUG [recon-2] quote order=ORD-20260302-00403 sku=TAPE qty=1 region=US-CA net=2.10
+2026-03-03T01:06:13.305Z INFO  [recon-2] match order=ORD-20260302-00403 net=2.10
+2026-03-03T01:06:13.911Z DEBUG [recon-3] quote order=ORD-20260302-00404 sku=PEN qty=9 region=DE net=12.15
+2026-03-03T01:06:13.922Z INFO  [recon-3] match order=ORD-20260302-00404 net=12.15
+2026-03-03T01:06:14.260Z DEBUG [recon-2] quote order=ORD-20260302-00405 sku=PEN qty=9 region=US-NY net=12.15
+2026-03-03T01:06:14.985Z INFO  [recon-2] match order=ORD-20260302-00405 net=12.15
+2026-03-03T01:06:15.710Z DEBUG [recon-2] quote order=ORD-20260302-00406 sku=MUG qty=5 region=FR net=41.50
+2026-03-03T01:06:15.719Z INFO  [recon-2] match order=ORD-20260302-00406 net=41.50
+2026-03-03T01:06:16.299Z DEBUG [recon-1] quote order=ORD-20260302-00407 sku=BOOK qty=20 region=DE net=94.81
+2026-03-03T01:06:17.194Z INFO  [recon-1] match order=ORD-20260302-00407 net=94.81
+2026-03-03T01:06:17.948Z DEBUG [recon-3] quote order=ORD-20260302-00408 sku=TAPE qty=1 region=DE net=2.10
+2026-03-03T01:06:18.689Z INFO  [recon-3] match order=ORD-20260302-00408 net=2.10
+2026-03-03T01:06:19.570Z DEBUG [recon-3] quote order=ORD-20260302-00409 sku=PEN qty=1 region=FR net=1.35
+2026-03-03T01:06:19.969Z INFO  [recon-3] match order=ORD-20260302-00409 net=1.35
+2026-03-03T01:06:20.366Z DEBUG [recon-2] quote order=ORD-20260302-00410 sku=CABLE qty=1 region=US-NY net=12.15
+2026-03-03T01:06:20.791Z INFO  [recon-2] match order=ORD-20260302-00410 net=12.15
+2026-03-03T01:06:21.169Z DEBUG [recon-3] quote order=ORD-20260302-00411 sku=PEN qty=20 region=US-NY net=25.65
+2026-03-03T01:06:21.656Z INFO  [recon-3] match order=ORD-20260302-00411 net=25.65
+2026-03-03T01:06:22.135Z DEBUG [recon-2] quote order=ORD-20260302-00412 sku=CABLE qty=1 region=US-NY net=12.15
+2026-03-03T01:06:22.845Z INFO  [recon-2] match order=ORD-20260302-00412 net=12.15
+2026-03-03T01:06:23.474Z DEBUG [recon-3] quote order=ORD-20260302-00413 sku=LAMP qty=10 region=US-CA net=390.00
+2026-03-03T01:06:24.147Z ERROR [recon-3] MISMATCH order=ORD-20260302-00413 sku=LAMP qty=10 region=US-CA ours.net=390.00 processor.net=370.50 delta=19.50 kind=net_high
+2026-03-03T01:06:24.344Z DEBUG [recon-1] quote order=ORD-20260302-00414 sku=LAMP qty=4 region=FR net=156.00
+2026-03-03T01:06:25.151Z WARN  [recon-1] processor latency order=ORD-20260302-00414 ms=1792 retry=1
+2026-03-03T01:06:25.895Z INFO  [recon-1] match order=ORD-20260302-00414 net=156.00
+2026-03-03T01:06:26.026Z DEBUG [recon-2] quote order=ORD-20260302-00415 sku=BOOK qty=2 region=DE net=9.98
+2026-03-03T01:06:26.282Z INFO  [recon-2] match order=ORD-20260302-00415 net=9.98
+2026-03-03T01:06:26.865Z DEBUG [recon-2] quote order=ORD-20260302-00416 sku=TAPE qty=10 region=DE net=21.00
+2026-03-03T01:06:27.309Z ERROR [recon-2] MISMATCH order=ORD-20260302-00416 sku=TAPE qty=10 region=DE ours.net=21.00 processor.net=19.95 delta=1.05 kind=net_high
+2026-03-03T01:06:27.790Z DEBUG [recon-2] quote order=ORD-20260302-00417 sku=CABLE qty=9 region=US-NY net=109.35
+2026-03-03T01:06:27.817Z INFO  [recon-2] match order=ORD-20260302-00417 net=109.35
+2026-03-03T01:06:28.397Z DEBUG [recon-2] quote order=ORD-20260302-00418 sku=MUG qty=10 region=US-NY net=83.00
+2026-03-03T01:06:28.862Z ERROR [recon-2] MISMATCH order=ORD-20260302-00418 sku=MUG qty=10 region=US-NY ours.net=83.00 processor.net=78.85 delta=4.15 kind=net_high
+2026-03-03T01:06:29.107Z DEBUG [recon-2] quote order=ORD-20260302-00419 sku=CABLE qty=11 region=US-NY net=126.97
+2026-03-03T01:06:29.762Z INFO  [recon-2] match order=ORD-20260302-00419 net=126.97
+2026-03-03T01:06:30.165Z DEBUG [recon-1] quote order=ORD-20260302-00420 sku=TAPE qty=1 region=FR net=2.10
+2026-03-03T01:06:30.221Z INFO  [recon-1] match order=ORD-20260302-00420 net=2.10
+2026-03-03T01:06:30.387Z ERROR [recon-main] reconciliation FAILED orders=420 mismatches=85 threshold=0
