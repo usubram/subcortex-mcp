@@ -904,13 +904,13 @@ class TelemetryStore:
                 FROM delegation_skips
                 WHERE {where_sql}
                 ORDER BY created_at DESC, id DESC
-                LIMIT 25
+                LIMIT 50
                 """,
                 params,
             ).fetchall()
             all_skip_rows = self._conn.execute(
                 f"""
-                SELECT session_id, reason_code, candidate_files_json
+                SELECT session_id, created_at, reason_code, task_tag, candidate_files_json
                 FROM delegation_skips
                 WHERE {where_sql}
                 """,
@@ -922,19 +922,27 @@ class TelemetryStore:
         total_escalated_files = 0
         for sr in all_skip_rows:
             sid = str(sr["session_id"])
+            created = float(sr["created_at"])
             rc = str(sr["reason_code"])
+            tag = (sr["task_tag"] or "").strip() or "(untagged)"
             cfiles = _parse_files_json(sr["candidate_files_json"])
             s_entry = by_session.setdefault(
                 sid,
                 {
+                    "started_at": created,
+                    "last_at": created,
                     "skip_count": 0,
                     "prior_low_quality_skips": 0,
                     "escalated_files_count": 0,
                     "reasons": set(),
+                    "tags": set(),
                 },
             )
+            s_entry["started_at"] = min(s_entry["started_at"], created)
+            s_entry["last_at"] = max(s_entry["last_at"], created)
             s_entry["skip_count"] += 1
             s_entry["reasons"].add(rc)
+            s_entry["tags"].add(tag)
             if rc == "prior_low_quality":
                 prior_low_quality_skips += 1
                 s_entry["prior_low_quality_skips"] += 1
@@ -944,10 +952,13 @@ class TelemetryStore:
 
         by_session_clean = {
             sid: {
+                "started_at": v["started_at"],
+                "last_at": v["last_at"],
                 "skip_count": v["skip_count"],
                 "prior_low_quality_skips": v["prior_low_quality_skips"],
                 "escalated_files_count": v["escalated_files_count"],
                 "reasons": sorted(v["reasons"]),
+                "tags": sorted(v["tags"]),
             }
             for sid, v in by_session.items()
         }
@@ -1069,10 +1080,18 @@ class TelemetryStore:
         if norm == "session":
             if session_id:
                 return "session_id = ?", [session_id]
-            # Fallback for CLI / dashboard `session`: use most recent session_id
+            # Fallback for CLI / dashboard `session`: use most recent session_id across calls & skips
             with self._lock:
                 row = self._conn.execute(
-                    "SELECT session_id FROM delegation_calls ORDER BY created_at DESC LIMIT 1"
+                    """
+                    SELECT session_id FROM (
+                        SELECT session_id, created_at FROM delegation_calls
+                        UNION ALL
+                        SELECT session_id, created_at FROM delegation_skips
+                    )
+                    ORDER BY created_at DESC
+                    LIMIT 1
+                    """
                 ).fetchone()
             if row:
                 return "session_id = ?", [row["session_id"]]
@@ -1570,14 +1589,23 @@ class TelemetryStore:
                 {
                     "session_id": str(r["session_id"]),
                     "calls": int(r["calls"]),
-                    "last_call_at": float(r["last_call_at"]),
+                    "skips": int(r["skips"]),
+                    "last_call_at": float(r["last_activity_at"]),
                 }
                 for r in self._conn.execute(
                     """
-                    SELECT session_id, COUNT(*) AS calls, MAX(created_at) AS last_call_at
-                    FROM delegation_calls
+                    SELECT
+                        session_id,
+                        SUM(call_inc) AS calls,
+                        SUM(skip_inc) AS skips,
+                        MAX(created_at) AS last_activity_at
+                    FROM (
+                        SELECT session_id, created_at, 1 AS call_inc, 0 AS skip_inc FROM delegation_calls
+                        UNION ALL
+                        SELECT session_id, created_at, 0 AS call_inc, 1 AS skip_inc FROM delegation_skips
+                    )
                     GROUP BY session_id
-                    ORDER BY last_call_at DESC
+                    ORDER BY last_activity_at DESC
                     LIMIT 40
                     """
                 ).fetchall()
@@ -2085,23 +2113,27 @@ class TelemetryStore:
         )
         skips_by_session = skips.get("by_session") or {}
 
-        # Finalize sessions (with per-session skip / escalation attribution)
-        sessions_list: list[dict[str, Any]] = []
-        for s in sorted(by_session_acc.values(), key=lambda x: x["last_call_at"], reverse=True)[:50]:
+        # Finalize sessions (including skip-only sessions with 0 delegation calls)
+        all_session_entries: list[dict[str, Any]] = []
+        seen_sids: set[str] = set()
+        for s in by_session_acc.values():
+            sid = s["session_id"]
+            seen_sids.add(sid)
             b_loc = s["bytes_read_locally"]
             b_ret = s["bytes_returned_to_cloud"]
-            s_skip = skips_by_session.get(s["session_id"]) or {}
+            s_skip = skips_by_session.get(sid) or {}
             plq_skips = int(s_skip.get("prior_low_quality_skips", 0))
             esc_files = int(s_skip.get("escalated_files_count", 0))
             s_denom = s["calls"] + esc_files
-            sessions_list.append(
+            started_ts = min(s["started_at"], float(s_skip["started_at"])) if s_skip else s["started_at"]
+            last_ts = max(s["last_call_at"], float(s_skip["last_at"])) if s_skip else s["last_call_at"]
+            all_session_entries.append(
                 {
-                    "session_id": s["session_id"],
-                    "started_at": datetime.fromtimestamp(s["started_at"], tz=timezone.utc).isoformat(),
-                    "last_call_at": datetime.fromtimestamp(
-                        s["last_call_at"], tz=timezone.utc
-                    ).isoformat(),
-                    "duration_seconds": round(max(0.0, s["last_call_at"] - s["started_at"]), 1),
+                    "_sort_ts": last_ts,
+                    "session_id": sid,
+                    "started_at": datetime.fromtimestamp(started_ts, tz=timezone.utc).isoformat(),
+                    "last_call_at": datetime.fromtimestamp(last_ts, tz=timezone.utc).isoformat(),
+                    "duration_seconds": round(max(0.0, last_ts - started_ts), 1),
                     "calls": s["calls"],
                     "ok_calls": s["ok_calls"],
                     "failed_calls": s["failed_calls"],
@@ -2114,6 +2146,7 @@ class TelemetryStore:
                     "prior_low_quality_skips": plq_skips,
                     "escalated_files_count": esc_files,
                     "session_escalated": plq_skips > 0,
+                    "skip_only": False,
                     "skip_reasons": list(s_skip.get("reasons") or []),
                     "total_tokens": s["prompt_tokens"] + s["completion_tokens"],
                     "bytes_read_locally": b_loc,
@@ -2128,6 +2161,54 @@ class TelemetryStore:
                     "tags": sorted(s["tags"]),
                 }
             )
+
+        # Include skip-only sessions (0 run_local_llm calls, >=1 record_delegation_skip)
+        if not model and not status and not rework_only:
+            for sid, s_skip in skips_by_session.items():
+                if sid in seen_sids:
+                    continue
+                unique_sessions.add(sid)
+                started_ts = float(s_skip["started_at"])
+                last_ts = float(s_skip["last_at"])
+                plq_skips = int(s_skip.get("prior_low_quality_skips", 0))
+                esc_files = int(s_skip.get("escalated_files_count", 0))
+                all_session_entries.append(
+                    {
+                        "_sort_ts": last_ts,
+                        "session_id": sid,
+                        "started_at": datetime.fromtimestamp(started_ts, tz=timezone.utc).isoformat(),
+                        "last_call_at": datetime.fromtimestamp(last_ts, tz=timezone.utc).isoformat(),
+                        "duration_seconds": round(max(0.0, last_ts - started_ts), 1),
+                        "calls": 0,
+                        "ok_calls": 0,
+                        "failed_calls": 0,
+                        "rework_calls": 0,
+                        "bloat_calls": 0,
+                        "degenerate_calls": 0,
+                        "first_pass_yield": None,
+                        "quality_adjusted_yield": 0.0 if esc_files > 0 else None,
+                        "skip_count": int(s_skip.get("skip_count", 0)),
+                        "prior_low_quality_skips": plq_skips,
+                        "escalated_files_count": esc_files,
+                        "session_escalated": plq_skips > 0,
+                        "skip_only": True,
+                        "skip_reasons": list(s_skip.get("reasons") or []),
+                        "total_tokens": 0,
+                        "bytes_read_locally": 0,
+                        "bytes_returned_to_cloud": 0,
+                        "context_compression_ratio": None,
+                        "gross_cost_avoided_usd": 0.0,
+                        "net_cost_avoided_usd": 0.0,
+                        "total_latency_ms": 0.0,
+                        "models": [],
+                        "tags": list(s_skip.get("tags") or []),
+                    }
+                )
+
+        sessions_list: list[dict[str, Any]] = []
+        for entry in sorted(all_session_entries, key=lambda x: x["_sort_ts"], reverse=True)[:50]:
+            entry.pop("_sort_ts", None)
+            sessions_list.append(entry)
 
         # Finalize tool_invocations
         tool_invocations = [

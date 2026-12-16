@@ -297,6 +297,9 @@
           <button class="tab-pill active" data-tab="calls" type="button">
             Invocation Log <span class="tab-count" id="calls-count-badge">0</span>
           </button>
+          <button class="tab-pill" data-tab="skips" type="button">
+            Skipped Delegations <span class="tab-count" id="skips-count-badge">0</span>
+          </button>
           <button class="tab-pill" data-tab="sessions" type="button">
             Sessions <span class="tab-count" id="sessions-count-badge">0</span>
           </button>
@@ -343,6 +346,25 @@
             <button id="btn-prev-page" class="btn btn-secondary compact" type="button">← Prev</button>
             <button id="btn-next-page" class="btn btn-secondary compact" type="button">Next →</button>
           </div>
+        </div>
+      </div>
+
+      <!-- Tab: Skipped Delegations -->
+      <div id="tab-skips" class="tab-body hidden">
+        <div class="table-wrap">
+          <table class="data-table" id="skips-table">
+            <thead>
+              <tr>
+                <th>Time (UTC)</th>
+                <th>Session</th>
+                <th>Reason</th>
+                <th>Task Tag</th>
+                <th>Candidate Files</th>
+                <th>Explanation / Note</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
         </div>
       </div>
 

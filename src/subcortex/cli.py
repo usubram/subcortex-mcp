@@ -145,6 +145,21 @@ def _print_stats_table(stats: dict[str, Any]) -> None:
         print(f"\nSkipped Delegations ({skips['total_skips']} total):")
         for item in skips.get("by_reason") or []:
             print(f"  {item['reason_code']:<24} {item['count']:>5}")
+        recent_skips = skips.get("recent") or []
+        if recent_skips:
+            print("\nRecent Skip Decisions:")
+            for sk in recent_skips[:10]:
+                sid_short = str(sk.get("session_id") or "")[:10]
+                ts_short = str(sk.get("timestamp") or "")[:19].replace("T", " ")
+                tag = sk.get("task_tag") or "(untagged)"
+                cfiles = sk.get("candidate_files") or []
+                files_hint = f" [{len(cfiles)} files]" if cfiles else ""
+                note = sk.get("note") or ""
+                if len(note) > 90:
+                    note = note[:87] + "..."
+                print(f"  {ts_short} | {sid_short} | {sk['reason_code']:<18} | {tag}{files_hint}")
+                if note:
+                    print(f"    -> {note}")
 
 
 def _print_capabilities(caps: dict[str, Any]) -> None:

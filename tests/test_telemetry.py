@@ -482,6 +482,35 @@ class TelemetryTests(unittest.TestCase):
         expected_net = (0.009843 - (331 / 1_000_000.0) * 3.0) - ((5 / 1_000_000.0) * 3.0)
         self.assertAlmostEqual(s["net_cost_avoided_usd"], expected_net, places=6)
 
+        # Skip-only session (0 calls, 1 skip) must appear in sessions[], filter_options, and latest `session`
+        self.store.record_skip(
+            DelegationSkipRecord(
+                session_id="s-skip-only",
+                timestamp="2026-12-15T18:52:50+00:00",
+                created_at=now + 100,
+                reason_code="direct_edit_faster",
+                task_tag=None,
+                candidate_files=["video_view.py"],
+                note="Targeted cloud edits to already-audited files",
+            )
+        )
+        analytics2 = self.store.get_dashboard_analytics(period="24h", now=now + 120)
+        self.assertEqual(analytics2["summary"]["unique_sessions"], 2)
+        self.assertEqual(analytics2["sessions"][0]["session_id"], "s-skip-only")
+        self.assertTrue(analytics2["sessions"][0]["skip_only"])
+        self.assertEqual(analytics2["sessions"][0]["calls"], 0)
+        self.assertEqual(analytics2["sessions"][0]["skip_count"], 1)
+        self.assertEqual(analytics2["sessions"][0]["skip_reasons"], ["direct_edit_faster"])
+        opt_sids = {o["session_id"]: o for o in analytics2["filter_options"]["sessions"]}
+        self.assertEqual(opt_sids["s-skip-only"]["calls"], 0)
+        self.assertEqual(opt_sids["s-skip-only"]["skips"], 1)
+
+        # `period="session"` without explicit session_id picks the newest skip-only session
+        latest = self.store.get_stats(period="session", now=now + 120)
+        self.assertEqual(latest["summary"]["total_calls"], 0)
+        self.assertEqual(latest["summary"]["total_skips"], 1)
+        self.assertEqual(latest["skips"]["recent"][0]["session_id"], "s-skip-only")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -269,10 +269,11 @@
     renderModelTable(data);
     renderDiagnostics(data);
     renderCallsTable();
+    renderSkipsTable(data);
     renderSessionsTable(data);
 
     const emptyBanner = document.getElementById("empty-state");
-    if ((data.summary?.total_calls || 0) === 0) {
+    if ((data.summary?.total_calls || 0) === 0 && (data.summary?.total_skips || 0) === 0) {
       emptyBanner.classList.remove("hidden");
     } else {
       emptyBanner.classList.add("hidden");
@@ -304,7 +305,9 @@
       "filter-session",
       (opts.sessions || []).map((s) => ({
         value: s.session_id,
-        label: `${s.session_id.slice(0, 10)}… (${s.calls} calls)`,
+        label: `${s.session_id.slice(0, 10)}… (${s.calls} calls${
+          s.skips ? `, ${s.skips} skip${s.skips === 1 ? "" : "s"}` : ""
+        })`,
       })),
       state.sessionId,
       "All sessions",
@@ -1042,6 +1045,43 @@
     document.getElementById("btn-next-page").disabled = page.offset + page.limit >= page.total;
   }
 
+  // --- Skipped Delegations Table ---
+  function renderSkipsTable(data) {
+    const skips = data.skips?.recent || [];
+    const totalSkips = data.skips?.total_skips || skips.length;
+    const badge = document.getElementById("skips-count-badge");
+    if (badge) badge.textContent = fmtInt(totalSkips);
+    const tbody = document.querySelector("#skips-table tbody");
+    if (!tbody) return;
+
+    if (!skips.length) {
+      tbody.innerHTML =
+        '<tr><td colspan="6" class="muted">No skipped delegations recorded in this window.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = skips
+      .map((sk) => {
+        const reasonClass =
+          sk.reason_code === "prior_low_quality" ? "badge-rose" : "badge-indigo";
+        const files = sk.candidate_files || [];
+        const filesStr = files.length
+          ? `${esc(files.slice(0, 3).join(", "))}${files.length > 3 ? ` (+${files.length - 3} more)` : ""}`
+          : '<span class="muted">—</span>';
+        return `
+          <tr>
+            <td class="mono" style="white-space:nowrap">${esc(fmtTimeShort(sk.timestamp))}</td>
+            <td class="mono" title="${esc(sk.session_id)}">${esc(sk.session_id.slice(0, 12))}…</td>
+            <td><span class="badge ${reasonClass}">${esc(sk.reason_code)}</span></td>
+            <td><span class="badge badge-muted">${esc(sk.task_tag || "(untagged)")}</span></td>
+            <td class="mono" style="font-size:12px">${filesStr}</td>
+            <td>${sk.note ? esc(sk.note) : '<span class="muted">—</span>'}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
   // --- Sessions Table ---
   function renderSessionsTable(data) {
     const sessions = data.sessions || [];
@@ -1059,26 +1099,35 @@
           .slice(0, 3)
           .map((t) => `<span class="badge badge-muted">${esc(t)}</span>`)
           .join(" ");
+        const skipReasonBadges = (s.skip_reasons || [])
+          .map((r) => `<span class="badge ${r === "prior_low_quality" ? "badge-rose" : "badge-indigo"}">skip:${esc(r)}</span>`)
+          .join(" ");
         const escBadge = s.session_escalated
           ? ` <span class="badge badge-rose" title="prior_low_quality skip escalated ${fmtInt(
               s.escalated_files_count
             )} file(s)">Escalated (${fmtInt(s.escalated_files_count)})</span>`
+          : s.skip_only
+          ? ` <span class="badge badge-indigo" title="Session skipped local delegation (${fmtInt(
+              s.skip_count
+            )} skip event)">Skip-only</span>`
           : "";
         return `
           <tr>
             <td class="mono" title="${esc(s.session_id)}">${esc(s.session_id.slice(0, 12))}…${escBadge}</td>
             <td class="mono">${esc(fmtTimeShort(s.last_call_at))}</td>
             <td class="num">${fmtMs(s.duration_seconds * 1000)}</td>
-            <td class="num">${fmtInt(s.calls)} <span class="muted">(${fmtInt(s.ok_calls)} ok)</span></td>
+            <td class="num">${fmtInt(s.calls)} <span class="muted">(${
+              s.skip_only ? `${fmtInt(s.skip_count)} skip` : `${fmtInt(s.ok_calls)} ok`
+            })</span></td>
             <td class="num">${fmtInt(s.rework_calls)}</td>
             <td class="num">${fmtCompact(s.total_tokens)}</td>
             <td class="num">${fmtBytes(s.bytes_read_locally)}</td>
             <td class="num">${fmtUsd(s.net_cost_avoided_usd)}</td>
-            <td><div class="flags-group">${tagsHtml}</div></td>
+            <td><div class="flags-group">${tagsHtml}${skipReasonBadges}</div></td>
             <td class="num">
               <button class="btn btn-secondary compact btn-filter-session" data-sid="${esc(
                 s.session_id
-              )}" type="button">Filter</button>
+              )}" data-skip-only="${s.skip_only ? "1" : "0"}" type="button">Filter</button>
             </td>
           </tr>
         `;
@@ -1089,7 +1138,8 @@
       btn.addEventListener("click", () => {
         state.sessionId = btn.getAttribute("data-sid") || "";
         state.pageOffset = 0;
-        switchExplorerTab("calls");
+        const isSkipOnly = btn.getAttribute("data-skip-only") === "1";
+        switchExplorerTab(isSkipOnly ? "skips" : "calls");
         fetchAll();
       });
     });
@@ -1362,6 +1412,8 @@
       btn.classList.toggle("active", btn.getAttribute("data-tab") === tabName);
     });
     document.getElementById("tab-calls").classList.toggle("hidden", tabName !== "calls");
+    const skipsTab = document.getElementById("tab-skips");
+    if (skipsTab) skipsTab.classList.toggle("hidden", tabName !== "skips");
     document.getElementById("tab-sessions").classList.toggle("hidden", tabName !== "sessions");
     document
       .getElementById("tab-capabilities")
