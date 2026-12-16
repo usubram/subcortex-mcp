@@ -15,7 +15,9 @@ default_model = ""
 timeout_seconds = 120.0
 # Optional Ollama keep_alive duration (e.g. "5m", "30m"); empty uses server default
 keep_alive = ""
-# Optional server-level Ollama OLLAMA_CONTEXT_LENGTH hint (informs cold-model effective context; never sent per request)
+# Context window sent to Ollama as options.num_ctx on every request, and budgeted against by the
+# pre-flight gate. Unset: the loaded model's live window, else Modelfile, else Ollama's VRAM-tier
+# default (4096 under 24 GiB), else 4096. 16384 fits a 7B Q4 coder on an 8 GiB card.
 # default_num_ctx = 16384
 # Default completion token budget when caller omits max_tokens
 default_max_tokens = 1024

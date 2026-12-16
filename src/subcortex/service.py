@@ -10,7 +10,7 @@ from typing import Any
 
 from subcortex import __version__
 from subcortex.backends import InferenceBackend, OllamaBackend, create_backend
-from subcortex.backends.base import estimate_prompt_tokens
+from subcortex.backends.base import conservative_prompt_tokens
 from subcortex.client_session import ClientSessionLink
 from subcortex.config import SubcortexConfig
 from subcortex.files import build_prompt_with_files, load_files_from_specs
@@ -286,6 +286,8 @@ class SubcortexService:
                 effective_max_tokens = req_max
 
         target_model = (model or self.config.default_model or "").strip()
+        eff_ctx: int | None = None
+        ctx_source: str | None = None
         try:
             target_model = self._resolve_target_model(model, backend)
 
@@ -302,7 +304,7 @@ class SubcortexService:
             messages.append({"role": "user", "content": user_prompt})
 
             # 4. Pre-flight context-window gate (fail fast before Ollama silent truncation)
-            est_prompt_tokens = estimate_prompt_tokens(messages)
+            est_prompt_tokens = conservative_prompt_tokens(messages)
             eff_ctx, ctx_source = backend.resolve_effective_context(
                 target_model,
                 vram_total_mb=self._get_vram_total_mb(),
@@ -352,6 +354,8 @@ class SubcortexService:
                 output_format=output_format,
                 timeout_seconds=self.config.timeout_seconds,
                 keep_alive=self.config.keep_alive or None,
+                # The window the gate above budgeted against; Ollama runs at exactly this size.
+                num_ctx=eff_ctx if (eff_ctx is not None and eff_ctx > 0) else None,
             )
             result = backend.chat_stream(request)
         except SubcortexError as exc:
@@ -397,6 +401,8 @@ class SubcortexService:
                     output_format=output_format_label,
                     file_specs=loaded_files.canonical_file_specs,
                     file_bytes=file_bytes,
+                    num_ctx=eff_ctx,
+                    num_ctx_source=ctx_source,
                 )
             )
             raise
@@ -492,6 +498,8 @@ class SubcortexService:
                 file_specs=loaded_files.canonical_file_specs,
                 finish_reason=result.finish_reason,
                 file_bytes=file_bytes,
+                num_ctx=eff_ctx,
+                num_ctx_source=ctx_source,
             )
         )
 
@@ -507,6 +515,8 @@ class SubcortexService:
                 "total_tokens": result.prompt_tokens + result.completion_tokens,
                 "tokens_estimated": result.tokens_estimated,
                 "effective_max_tokens": effective_max_tokens,
+                "num_ctx": eff_ctx,
+                "num_ctx_source": ctx_source,
             },
             "performance": {
                 "ttft_ms": round(result.ttft_ms, 1) if result.ttft_ms is not None else None,

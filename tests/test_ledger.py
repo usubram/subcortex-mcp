@@ -94,6 +94,16 @@ class PureHelperTests(unittest.TestCase):
         self.assertEqual(span_jaccard(["/a.py"], ["/b.py"]), 0.0)
         self.assertEqual(span_jaccard(["/a.py", "/b.py"], ["/a.py"]), 0.5)
 
+    def test_gate_estimate_errs_high_on_code(self) -> None:
+        from subcortex.backends.base import conservative_prompt_tokens, estimate_prompt_tokens
+
+        # Measured live: 22,000 bytes of telemetry.py with line numbers was 7,766 Qwen2.5-Coder
+        # prompt tokens; the 4-chars-per-token estimate said 6,414 and let it through.
+        source = Path(__file__).resolve().parents[1] / "src" / "subcortex" / "telemetry.py"
+        msgs = [{"role": "user", "content": source.read_text(encoding="utf-8")[:22000]}]
+        self.assertGreater(conservative_prompt_tokens(msgs), estimate_prompt_tokens(msgs) * 1.4)
+        self.assertGreaterEqual(conservative_prompt_tokens(msgs), 22000 / 3.0)
+
     def test_wilson_lower_bound(self) -> None:
         self.assertIsNone(wilson_lower_bound(0, 0))
         self.assertAlmostEqual(wilson_lower_bound(3, 8), 0.1368, places=3)
@@ -329,6 +339,55 @@ class ClientSessionHookTests(unittest.TestCase):
             code = run_hook("session-start", lambda: self.store, stdin=io.StringIO("not json"))
         self.assertEqual(code, 0)
         self.assertEqual(out.getvalue(), "")
+
+
+class NumCtxEndToEndTests(unittest.TestCase):
+    """The window the pre-flight gate budgets against is the window Ollama runs at."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        (self.tmp / "app.log").write_text("INFO ok\nERROR boom\n", encoding="utf-8")
+        self.ollama = _MockOllamaServer()
+
+    def tearDown(self) -> None:
+        self.ollama.close()
+        self._tmp.cleanup()
+
+    def _service(self, **env: str) -> SubcortexService:
+        cfg = load_config(env={
+            "SUBCORTEX_CONFIG_DIR": str(self.tmp / "cfg"),
+            "SUBCORTEX_BACKEND_URL": self.ollama.url,
+            "SUBCORTEX_BACKEND_TYPE": "ollama",
+            "SUBCORTEX_DB_PATH": str(self.tmp / "t.db"),
+            "SUBCORTEX_ALLOWED_DIRS": str(self.tmp),
+            **env,
+        })
+        return SubcortexService(cfg)
+
+    def _run(self, service: SubcortexService) -> dict:
+        return service.run_local_llm(
+            instruction="Count ERROR lines.",
+            model="qwen2.5-coder:7b",
+            file_paths=[str(self.tmp / "app.log")],
+        )
+
+    def test_live_window_is_sent_when_nothing_configured(self) -> None:
+        service = self._service()
+        payload = self._run(service)
+        self.assertEqual(payload["usage"]["num_ctx"], 32768)
+        self.assertEqual(payload["usage"]["num_ctx_source"], "live_ps")
+        self.assertEqual(self.ollama.last_chat_payload["options"]["num_ctx"], 32768)
+        row = service.telemetry.fetch_ledger_rows()["calls"][0]
+        self.assertEqual((row["num_ctx"], row["num_ctx_source"]), (32768, "live_ps"))
+        service.close()
+
+    def test_configured_window_is_sent_and_budgeted(self) -> None:
+        service = self._service(SUBCORTEX_DEFAULT_NUM_CTX="16384")
+        payload = self._run(service)
+        self.assertEqual(payload["usage"]["num_ctx"], 16384)
+        self.assertEqual(self.ollama.last_chat_payload["options"]["num_ctx"], 16384)
+        service.close()
 
 
 class ProtocolBoundaryTests(unittest.TestCase):

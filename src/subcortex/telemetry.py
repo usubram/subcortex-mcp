@@ -170,6 +170,8 @@ _MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("file_specs_json", "TEXT NOT NULL DEFAULT '[]'"),
     ("finish_reason", "TEXT"),
     ("file_bytes_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("num_ctx", "INTEGER"),
+    ("num_ctx_source", "TEXT"),
 )
 
 _FILE_SPEC_RANGE_RE = re.compile(r"^(?P<path>.+):(?P<start>\d+)-(?P<end>\d+|EOF)$")
@@ -594,7 +596,8 @@ class TelemetryStore:
                     degenerate_output, degenerate_reason,
                     is_rework, rework_reason,
                     instruction_chars, instruction_preview, instruction_hash,
-                    output_format, file_specs_json, finish_reason, file_bytes_json
+                    output_format, file_specs_json, finish_reason, file_bytes_json,
+                    num_ctx, num_ctx_source
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?,
@@ -606,7 +609,8 @@ class TelemetryStore:
                     ?, ?,
                     ?, ?,
                     ?, ?, ?,
-                    ?, ?, ?, ?
+                    ?, ?, ?, ?,
+                    ?, ?
                 )
                 """,
                 (
@@ -649,6 +653,8 @@ class TelemetryStore:
                     json.dumps(file_specs),
                     record.finish_reason,
                     json.dumps(record.file_bytes or {}),
+                    record.num_ctx,
+                    record.num_ctx_source,
                 ),
             )
             self._conn.commit()

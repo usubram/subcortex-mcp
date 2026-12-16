@@ -35,6 +35,22 @@ def estimate_prompt_tokens(messages: list[dict[str, str]]) -> int:
     return max(1, math.ceil(total_chars / 4.0))
 
 
+# Pre-flight budgeting without the model's tokenizer: assume 3 bytes per token plus a 15% margin.
+# Source code tokenizes denser than prose (about 2.8-3.3 bytes per token on Qwen2.5-Coder), so
+# the 4-chars-per-token estimate above undercounts code by roughly 17-30%; that is enough to
+# slip a prompt past a 90% budget and into Ollama's silent front-truncation.
+CONSERVATIVE_BYTES_PER_TOKEN = 3.0
+CONSERVATIVE_TOKEN_MARGIN = 1.15
+
+
+def conservative_prompt_tokens(messages: list[dict[str, str]]) -> int:
+    """Upper-bound prompt size for the context gate; deliberately errs high."""
+    total_bytes = sum(
+        len(m.get("content", "").encode("utf-8")) + len(m.get("role", "")) + 8 for m in messages
+    )
+    return max(1, math.ceil(total_bytes / CONSERVATIVE_BYTES_PER_TOKEN * CONSERVATIVE_TOKEN_MARGIN))
+
+
 def http_json_request(
     url: str,
     *,

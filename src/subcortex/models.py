@@ -418,6 +418,9 @@ class InferenceRequest:
     output_format: str | dict[str, Any] | None = None
     timeout_seconds: float = 120.0
     keep_alive: str | None = None
+    # Context window to run at. The Ollama backend sends it as options.num_ctx; backends
+    # that cannot set it per request ignore it.
+    num_ctx: int | None = None
 
 
 @dataclass(slots=True)
@@ -480,6 +483,8 @@ class DelegationRecord:
     file_specs: list[str] = field(default_factory=list)
     finish_reason: str | None = None
     file_bytes: dict[str, int] = field(default_factory=dict)
+    num_ctx: int | None = None
+    num_ctx_source: str | None = None
 
 
 @dataclass(slots=True)
