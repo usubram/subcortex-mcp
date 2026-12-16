@@ -8,9 +8,21 @@
 # local sampling (temperature 0, fixed seed, fixed num_ctx). The cloud model cannot be
 # seeded, so e2e cells repeat and the report shows the spread.
 
-[run]
+# Scenarios: each is a fixture, one prompt, and optionally hidden tests copied in only for scoring.
+[[scenario]]
+name = "promotions"        # 60 rule modules, 5.5k lines, 6 planted bugs: the audit needs every file read
+fixture = "fixtures/promotions"
+prompt = "prompts/audit_promotions.md"
+hidden = "hidden/promotions"
+protected = ["tests/"]
+
+[[scenario]]
+name = "orders"            # ~400 lines, 2 bugs: small enough that delegating should not pay
 fixture = "fixtures/orders"
 prompt = "prompts/fix_orders.md"
+protected = ["tests/", "logs/"]
+
+[run]
 temperature = 0
 seed = 42
 num_ctx = 16384
@@ -67,7 +79,28 @@ hardware = "Mac: edit chip and memory"
 # Fixed local probes (the `local` tier). Each is one `ask`; `expect` strings are what a
 # correct answer must contain (case-insensitive, all of them for a hit).
 [[probe]]
+name = "promo_audit_batch"
+scenario = "promotions"
+task_class = "review"
+output = "findings"
+refs = ["promos/rules/p11_*.py", "promos/rules/p12_*.py", "promos/rules/p13_*.py",
+        "promos/rules/p14_*.py", "promos/rules/p15_*.py", "promos/rules/p16_*.py"]
+instruction = "Each module's docstring states a business rule. Report every place where the code does not do what that module's docstring says (boundaries, day sets, formulas, caps, exclusions). Quote the faulty line. Report nothing for modules that are correct."
+expect = [["p14_spend_60_save"], ["p15_electronics_weekend"]]
+
+[[probe]]
+name = "promo_audit_clean"
+scenario = "promotions"
+task_class = "review"
+output = "findings"
+refs = ["promos/rules/p01_*.py", "promos/rules/p02_*.py", "promos/rules/p03_*.py",
+        "promos/rules/p04_*.py", "promos/rules/p05_*.py", "promos/rules/p06_*.py"]
+instruction = "Each module's docstring states a business rule. Report every place where the code does not do what that module's docstring says (boundaries, day sets, formulas, caps, exclusions). Quote the faulty line. Report nothing for modules that are correct."
+expect = []
+
+[[probe]]
 name = "bug_hunt_findings"
+scenario = "orders"
 task_class = "review"
 output = "findings"
 refs = ["orders/pricing.py#bulk_discount", "orders/money.py#round_money", "orders/pricing.py:1-25"]
@@ -76,6 +109,7 @@ expect = [["pricing.py", ">"], ["money.py", "float"]]
 
 [[probe]]
 name = "log_triage"
+scenario = "orders"
 task_class = "log_triage"
 output = "summary"
 refs = ["logs/nightly.log:1-300"]
@@ -84,6 +118,7 @@ expect = [["net_high", "10"], ["net_low", "0.01"]]
 
 [[probe]]
 name = "explain_quote"
+scenario = "orders"
 task_class = "scout"
 output = "answer"
 refs = ["orders/pricing.py#quote"]

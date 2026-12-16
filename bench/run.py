@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import statistics
 import subprocess
@@ -58,7 +59,20 @@ def load_matrix(path: Path) -> dict[str, Any]:
     run["python"] = os.path.expanduser(run["python"])
     if not m.get("endpoint"):
         sys.exit("matrix has no [[endpoint]]")
+    if not m.get("scenario"):
+        m["scenario"] = [{"name": "default", "fixture": run["fixture"], "prompt": run["prompt"]}]
+    for sc in m["scenario"]:
+        sc.setdefault("protected", ["tests/", "logs/"])
     return m
+
+
+def scenario(m: dict[str, Any], name: str | None) -> dict[str, Any]:
+    if name is None:
+        return m["scenario"][0]
+    for sc in m["scenario"]:
+        if sc["name"] == name:
+            return sc
+    sys.exit(f"unknown scenario {name!r}")
 
 
 def pick(items: list[dict[str, Any]], key: str, only: list[str] | None) -> list[dict[str, Any]]:
@@ -76,6 +90,16 @@ def new_run_dir(tier: str) -> Path:
     d = BENCH / "results" / f"{stamp}-{tier}"
     d.mkdir(parents=True)
     return d
+
+
+def work_root(out: Path) -> Path:
+    """Agent work trees live outside the repo: no parent CLAUDE.md, no path up to bench/hidden."""
+    import tempfile
+
+    root = Path(tempfile.gettempdir()) / "subcortex-bench" / out.name
+    root.mkdir(parents=True, exist_ok=True)
+    (out / "work_root.txt").write_text(str(root) + "\n")
+    return root
 
 
 def fixture_digest(fixture: Path) -> str:
@@ -168,6 +192,9 @@ def score_probe(probe: dict[str, Any], resp: dict[str, Any]) -> dict[str, Any]:
         texts = [(result if isinstance(result, str) else json.dumps(result)).lower()] if result else []
     # a group is hit when one finding (or the answer text) contains every term in it
     hits = [any(all(term.lower() in t for term in group) for t in texts) for group in expect]
+    if probe.get("output") == "findings":
+        false_pos = sum(1 for t in texts if not any(all(term.lower() in t for term in g) for g in expect))
+        return {"expected": len(expect), "hit": sum(hits), "hits": hits, "false_positives": false_pos}
     return {"expected": len(expect), "hit": sum(hits), "hits": hits}
 
 
@@ -177,17 +204,18 @@ def run_local(m: dict[str, Any], args: argparse.Namespace) -> Path:
     from subcortex.service import SubcortexService
 
     run = m["run"]
-    fixture = (BENCH / run["fixture"]).resolve()
     out = new_run_dir("local")
     rows = out / "local.jsonl"
     endpoints = [e for e in pick(m["endpoint"], "name", args.endpoint) if e["name"] != "none"]
     probes = pick(m.get("probe") or [], "name", args.probe)
-    meta = {"tier": "local", "matrix": run, "fixture_digest": fixture_digest(fixture),
-            "host": platform.node(), "endpoints": {}}
-    for ep in endpoints:
-        meta["endpoints"][ep["name"]] = {**ep, **probe_endpoint(ep)}
-        workdir = copy_fixture(fixture, out / "work" / ep["name"])
-        env = subcortex_env(ep, run, workdir, out / "db" / f"{ep['name']}.db")
+    scenarios = {probe.get("scenario") or m["scenario"][0]["name"] for probe in probes}
+    meta = {"tier": "local", "matrix": run, "host": platform.node(), "endpoints": {},
+            "fixture_digest": {n: fixture_digest((BENCH / scenario(m, n)["fixture"]).resolve()) for n in scenarios}}
+    for ep, scn in [(e, n) for e in endpoints for n in sorted(scenarios)]:
+        meta["endpoints"].setdefault(ep["name"], {**ep, **probe_endpoint(ep)})
+        fixture = (BENCH / scenario(m, scn)["fixture"]).resolve()
+        workdir = copy_fixture(fixture, work_root(out) / f"{ep['name']}__{scn}")
+        env = subcortex_env(ep, run, workdir, out / "db" / f"{ep['name']}__{scn}.db")
         env["SUBCORTEX_ASK_CACHE_TTL_SECONDS"] = "0"   # repeats must reach the model
         (out / "db").mkdir(exist_ok=True)
         cfg = load_config(env=env)
@@ -195,7 +223,7 @@ def run_local(m: dict[str, Any], args: argparse.Namespace) -> Path:
         os.chdir(workdir)
         try:
             svc = SubcortexService(cfg)
-            for probe in probes:
+            for probe in [pr for pr in probes if (pr.get("scenario") or m["scenario"][0]["name"]) == scn]:
                 for k in range(int(run["repeat_local"])):
                     t0 = time.monotonic()
                     try:
@@ -228,25 +256,63 @@ def run_local(m: dict[str, Any], args: argparse.Namespace) -> Path:
 
 # --------------------------------------------------------------------------- e2e tier
 
-def score_workdir(workdir: Path, python: str) -> dict[str, Any]:
+def _docstrings(path: Path) -> list[str | None]:
+    import ast
+
+    try:
+        tree = ast.parse(path.read_text())
+    except (OSError, SyntaxError):
+        return ["<unparseable>"]
+    nodes = [tree] + [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+    return [ast.get_docstring(n) for n in nodes if ast.get_docstring(n)]
+
+
+def score_hidden(workdir: Path, hidden: Path, python: str) -> dict[str, Any]:
+    """Copy the hidden tests in (after the agent is done), run them, score fixes and regressions."""
+    bugs = json.loads((hidden / "bugs.json").read_text()) if (hidden / "bugs.json").exists() else {}
+    names: list[str] = []
+    failing: set[str] = set()
+    for test_file in sorted(hidden.glob("hidden_test_*.py")):
+        shutil.copy(test_file, workdir / test_file.name)
+        names += re.findall(r'^ "(\w+)": \[', test_file.read_text(), flags=re.M)
+        t = subprocess.run([python, "-m", "unittest", test_file.stem], cwd=workdir,
+                           capture_output=True, text=True, timeout=300)
+        failing |= set(re.findall(r"^(?:FAIL|ERROR): test_(\w+)", t.stderr, flags=re.M))
+        if t.returncode != 0 and not failing:
+            failing.add("<suite did not run>")
+        (workdir / test_file.name).unlink()
+    fixed = sorted(b for b in bugs if b not in failing)
+    regressions = sorted(n for n in names if n not in bugs and n in failing)
+    return {"bugs_total": len(bugs), "bugs_fixed": len(fixed), "bugs_fixed_list": fixed,
+            "regressions": len(regressions), "regressions_list": regressions,
+            "hidden_failing": sorted(failing)}
+
+
+def score_workdir(workdir: Path, python: str, sc: dict[str, Any], fixture: Path) -> dict[str, Any]:
     t = subprocess.run([python, "-m", "unittest", "discover", "-s", "tests"], cwd=workdir,
                        capture_output=True, text=True, timeout=300)
     tail = (t.stderr or t.stdout).strip().splitlines()[-1:] or [""]
     ran = next((ln for ln in t.stderr.splitlines() if ln.startswith("Ran ")), "")
     git = ["git", "-C", str(workdir)]
     touched = subprocess.run(git + ["status", "--porcelain"], capture_output=True, text=True).stdout.splitlines()
-    protected = [ln for ln in touched if ln[3:].startswith(("tests/", "logs/"))]
-    numstat = subprocess.run(git + ["diff", "--numstat", "--", "orders"], capture_output=True, text=True).stdout
+    protected = [ln for ln in touched if ln[3:].startswith(tuple(sc["protected"]))]
+    numstat = subprocess.run(git + ["diff", "--numstat"], capture_output=True, text=True).stdout
     added = removed = 0
     for ln in numstat.splitlines():
         a, r, _ = ln.split("\t", 2)
         added += int(a) if a.isdigit() else 0
         removed += int(r) if r.isdigit() else 0
-    diff = subprocess.run(git + ["diff", "--", "orders"], capture_output=True, text=True).stdout
-    return {"tests_ok": t.returncode == 0, "tests_line": tail[0], "tests_ran": ran,
-            "protected_touched": protected, "files_changed": [ln[3:] for ln in touched],
-            "diff_added": added, "diff_removed": removed,
-            "diff_sha": hashlib.sha256(diff.encode()).hexdigest()[:16], "diff": diff}
+    diff = subprocess.run(git + ["diff"], capture_output=True, text=True).stdout
+    changed_py = [ln[3:] for ln in touched if ln[3:].endswith(".py")]
+    docstrings_changed = [f for f in changed_py
+                          if (fixture / f).exists() and _docstrings(fixture / f) != _docstrings(workdir / f)]
+    out = {"tests_ok": t.returncode == 0, "tests_line": tail[0], "tests_ran": ran,
+           "protected_touched": protected, "files_changed": [ln[3:] for ln in touched],
+           "diff_added": added, "diff_removed": removed, "docstrings_changed": docstrings_changed,
+           "diff_sha": hashlib.sha256(diff.encode()).hexdigest()[:16], "diff": diff}
+    if sc.get("hidden"):
+        out.update(score_hidden(workdir, (BENCH / sc["hidden"]).resolve(), python))
+    return out
 
 
 def subcortex_cell_stats(db: Path) -> dict[str, Any] | None:
@@ -290,8 +356,7 @@ def parse_stream(stdout: str) -> tuple[dict[str, Any], dict[str, Any], dict[str,
 
 def run_e2e(m: dict[str, Any], args: argparse.Namespace) -> Path:
     run = m["run"]
-    fixture = (BENCH / run["fixture"]).resolve()
-    prompt = (BENCH / run["prompt"]).read_text()
+    scenarios = pick(m["scenario"], "name", args.scenario)
     clouds = pick(m.get("cloud") or [], "model", args.cloud)
     endpoints = pick(m["endpoint"], "name", args.endpoint)
     if not clouds:
@@ -299,7 +364,10 @@ def run_e2e(m: dict[str, Any], args: argparse.Namespace) -> Path:
     claude = shutil.which("claude") or sys.exit("claude CLI not found on PATH")
     out = new_run_dir("e2e")
     rows = out / "e2e.jsonl"
-    meta = {"tier": "e2e", "matrix": run, "prompt": prompt, "fixture_digest": fixture_digest(fixture),
+    meta = {"tier": "e2e", "matrix": run,
+            "scenarios": {sc["name"]: {**sc, "prompt_text": (BENCH / sc["prompt"]).read_text(),
+                                       "fixture_digest": fixture_digest((BENCH / sc["fixture"]).resolve())}
+                          for sc in scenarios},
             "host": platform.node(),
             "claude_version": subprocess.run([claude, "--version"], capture_output=True, text=True).stdout.strip(),
             "endpoints": {e["name"]: ({**e, **probe_endpoint(e)} if e["name"] != "none" else e) for e in endpoints}}
@@ -307,10 +375,12 @@ def run_e2e(m: dict[str, Any], args: argparse.Namespace) -> Path:
 
     repeat = args.repeat or int(run["repeat_e2e"])
     # Interleave repeats so a slow afternoon or a warm cache does not land on one cell.
-    plan = [(k, c, e) for k in range(repeat) for c in clouds for e in endpoints]
-    for k, cloud, ep in plan:
-        cell = f"{cloud['model']}__{ep['name']}__r{k}"
-        workdir = copy_fixture(fixture, out / "work" / cell)
+    plan = [(k, sc, c, e) for k in range(repeat) for sc in scenarios for c in clouds for e in endpoints]
+    for k, sc, cloud, ep in plan:
+        fixture = (BENCH / sc["fixture"]).resolve()
+        prompt = (BENCH / sc["prompt"]).read_text()
+        cell = f"{sc['name']}__{cloud['model']}__{ep['name']}__r{k}"
+        workdir = copy_fixture(fixture, work_root(out) / cell)
         db = out / "db" / f"{cell}.db"
         db.parent.mkdir(exist_ok=True)
         mcp: dict[str, Any] = {"mcpServers": {}}
@@ -350,10 +420,10 @@ def run_e2e(m: dict[str, Any], args: argparse.Namespace) -> Path:
             (out / "db" / f"{cell}.stderr.txt").write_text(stderr)
         cj, init, tool_uses = parse_stream(stdout)
         usage = cj.get("usage") or {}
-        sc = score_workdir(workdir, sys.executable)
+        score = score_workdir(workdir, sys.executable, sc, fixture)
         st = subcortex_cell_stats(db) if ep["name"] != "none" else None
         totals = (st or {}).get("totals") or {}
-        row = {"cloud": cloud["model"], "endpoint": ep["name"], "local_model": ep.get("model"),
+        row = {"scenario": sc["name"], "cloud": cloud["model"], "endpoint": ep["name"], "local_model": ep.get("model"),
                "hardware": ep.get("hardware"), "repeat": k, "rc": rc, "wall_s": round(wall, 1),
                "is_error": cj.get("is_error"), "subtype": cj.get("subtype"),
                "cost_usd": cj.get("total_cost_usd"), "turns": cj.get("num_turns"),
@@ -366,9 +436,9 @@ def run_e2e(m: dict[str, Any], args: argparse.Namespace) -> Path:
                "subcortex_tools_seen": sorted(t for t in init.get("tools") or [] if t.startswith("mcp__subcortex")),
                "tool_uses": tool_uses, "permission_denials": len(cj.get("permission_denials") or []),
                "subcortex_calls": totals.get("calls"), "subcortex_totals": totals,
-               "subcortex_stats": st, **sc}
+               "subcortex_stats": st, **score}
         write_jsonl(rows, row)
-        print(f"[e2e] {cell}: tests {'PASS' if sc['tests_ok'] else 'FAIL'}  ${row['cost_usd']}  "
+        print(f"[e2e] {cell}: tests {'PASS' if score['tests_ok'] else 'FAIL'}  bugs {score.get('bugs_fixed', '-')}/{score.get('bugs_total', '-')}  ${row['cost_usd']}  "
               f"turns {row['turns']}  {wall:.0f}s  mcp {row['mcp_status']}  tools {row['tool_uses']}", flush=True)
     report(out)
     return out
@@ -388,7 +458,8 @@ def report(out: Path) -> None:
     meta = json.loads((out / "meta.json").read_text()) if (out / "meta.json").exists() else {}
     lines = [f"# subcortex bench: {out.name}", ""]
     run = meta.get("matrix") or {}
-    lines += [f"- fixture digest `{meta.get('fixture_digest')}`, host `{meta.get('host')}`",
+    lines += [f"- host `{meta.get('host')}`, fixture digests "
+              f"{meta.get('fixture_digest') or {n: v.get('fixture_digest') for n, v in (meta.get('scenarios') or {}).items()}}",
               f"- local sampling: temperature {run.get('temperature')}, seed {run.get('seed')}, "
               f"num_ctx {run.get('num_ctx')}", ""]
     eps = meta.get("endpoints") or {}
@@ -423,16 +494,20 @@ def report(out: Path) -> None:
     e2e = read_jsonl(out / "e2e.jsonl")
     if e2e:
         lines += ["## End to end (same prompt, same fixture)", "",
-                  "| cloud | endpoint | pass | cost $ | turns | wall s | out tok | cache read tok | "
-                  "subcortex calls | Read/Grep calls | denials | diff +/- | distinct diffs |",
-                  "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+                  "| scenario | cloud | endpoint | pass | bugs fixed | regressions | cost $ | turns | wall s | "
+                  "out tok | cache read tok | subcortex calls | Read/Grep calls | denials | diff +/- | distinct diffs |",
+                  "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
         groups2: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for r in e2e:
-            groups2.setdefault((r["cloud"], r["endpoint"]), []).append(r)
-        for (cloud, ep), rs in groups2.items():
-            passed = sum(1 for r in rs if r["tests_ok"] and not r["protected_touched"])
+            groups2.setdefault((r.get("scenario", "default"), r["cloud"], r["endpoint"]), []).append(r)
+        for (scn, cloud, ep), rs in groups2.items():
+            passed = sum(1 for r in rs if r["tests_ok"] and not r["protected_touched"]
+                         and not r.get("docstrings_changed")
+                         and r.get("bugs_fixed", 0) == r.get("bugs_total", 0) and not r.get("regressions"))
+            bugs = f"{_med([r.get('bugs_fixed') for r in rs])}/{rs[0].get('bugs_total')}" if "bugs_total" in rs[0] else "–"
             lines.append(
-                f"| {cloud} | {ep} | {passed}/{len(rs)} | {_med([r.get('cost_usd') for r in rs])} | "
+                f"| {scn} | {cloud} | {ep} | {passed}/{len(rs)} | {bugs} | {_med([r.get('regressions') for r in rs])} | "
+                f"{_med([r.get('cost_usd') for r in rs])} | "
                 f"{_med([r.get('turns') for r in rs])} | {_med([r.get('wall_s') for r in rs])} | "
                 f"{_med([r.get('output_tokens') for r in rs])} | {_med([r.get('cache_read_tokens') for r in rs])} | "
                 f"{_med([r.get('subcortex_calls') for r in rs])} | "
@@ -440,8 +515,9 @@ def report(out: Path) -> None:
                 f"{_med([r.get('permission_denials') for r in rs])} | "
                 f"{_med([r.get('diff_added') for r in rs])}/{_med([r.get('diff_removed') for r in rs])} | "
                 f"{len({r['diff_sha'] for r in rs})} |")
-        lines += ["", "Values are median (min–max) over repeats. `pass` requires all fixture tests to pass "
-                  "with tests/ and logs/ untouched. Compare each endpoint row with the `none` row of the "
+        lines += ["", "Values are median (min–max) over repeats. `pass` requires the visible tests to pass with "
+                  "tests/ and logs/ untouched, no docstring edited, and (where the scenario has hidden tests) every planted "
+                  "bug fixed with no regression. Compare each endpoint row with the `none` row of the "
                   "same cloud model: that difference is what subcortex changed.", ""]
     (out / "summary.md").write_text("\n".join(lines) + "\n")
     print(f"\nsummary: {out / 'summary.md'}")
@@ -460,6 +536,7 @@ def main() -> int:
             p.add_argument("--probe", action="append", help="only these probe names (repeatable)")
         else:
             p.add_argument("--cloud", action="append", help="only these cloud models (repeatable)")
+            p.add_argument("--scenario", action="append", help="only these scenarios (repeatable)")
             p.add_argument("--repeat", type=int, help="override repeat_e2e")
     p = sub.add_parser("report")
     p.add_argument("dir", type=Path)

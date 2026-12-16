@@ -360,7 +360,10 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 
 `bench/` runs the same prompt against the same code with different cloud models and different
 local endpoints (this GPU, a LAN machine, a Mac), and reports what each combination cost and
-whether it worked. See `bench/matrix.example.toml`.
+whether it worked. See `bench/matrix.example.toml`. Two scenarios ship with it: `promotions`
+(60 generated rule modules, 5.5k lines, six planted bugs scored by hidden tests the agent never
+sees: an audit that needs every file read) and `orders` (about 400 lines, where delegating
+should not pay). Agent work trees are created outside the repo, under the system temp directory.
 
 ```bash
 cp bench/matrix.example.toml bench/matrix.toml   # edit endpoints
