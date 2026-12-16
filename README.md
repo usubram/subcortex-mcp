@@ -5,7 +5,7 @@ A portable, zero-dependency Model Context Protocol (MCP) server that enables fro
 ## Philosophy
 
 - **Generic execution, not task-specific tools:** Exposes live local hardware, model metadata (`effective_context_length` vs. `trained_context_length`, `gpu_offload_pct`, warm/cold status), and observed performance so the cloud LLM decides *what* to delegate, *which* model to pick, and *how* to prompt it.
-- **Pass-by-reference file reading with pre-flight safety:** `run_local_llm` reads `file_paths` (paths, `path:start-end` line ranges, and globs) directly from disk into the local prompt under strict directory sandboxing (`SUBCORTEX_ALLOWED_DIRS`). Before calling the local model, a pre-flight token gate fails fast with per-file token & line breakdowns if `prompt_tokens + max_tokens` exceeds `90%` of `effective_context_length`—preventing silent Ollama front-truncation.
+- **Pass-by-reference file reading with pre-flight safety:** `run_local_llm` reads `file_paths` (paths, `path:start-end` line ranges, and globs) directly from disk into the local prompt under strict directory sandboxing (`SUBCORTEX_ALLOWED_DIRS`). Before calling the local model, a pre-flight token gate fails fast with per-file token & line breakdowns if `prompt_tokens + max_tokens` exceeds `90%` of `effective_context_length`. The gate counts conservatively (3 bytes per token plus 15%, since code tokenizes densely), and the window it budgets against is sent to Ollama as `options.num_ctx` on every request, so an accepted prompt is never silently front-truncated.
 - **Honest net ROI & bloat protection:** Enforces a server-side default `max_tokens` ceiling (`1024`, capped at `4096`), subtracts cloud input re-ingestion cost of returned tool outputs from avoided cloud spend, and flags verbose inspection responses (`bytes_returned > bytes_read_locally`) as `context_bloat` and slow calls (`>180s`) as `cache_ttl_risk`.
 - **Portable everywhere:** Pure Python 3.11+ standard library (zero external runtime dependencies). Runs over `stdio` on an isolated laptop or Streamable HTTP (`--transport http`) on a remote GPU server.
 
@@ -228,7 +228,7 @@ Telemetry SQLite database is stored at `~/.local/share/subcortex/telemetry.db` (
 | `SUBCORTEX_DEFAULT_MODEL` | `""` | Default model when omitted (otherwise picks best warm model) |
 | `SUBCORTEX_TIMEOUT_SECONDS` | `120` | Inference HTTP timeout |
 | `SUBCORTEX_KEEP_ALIVE` | `""` | Optional Ollama `keep_alive` duration (e.g. `15m`) |
-| `SUBCORTEX_DEFAULT_NUM_CTX` | *(unset)* | Optional hint matching Ollama's server-level `OLLAMA_CONTEXT_LENGTH` for cold-model pre-flight budgeting (never injected per request) |
+| `SUBCORTEX_DEFAULT_NUM_CTX` | *(unset)* | Context window sent to Ollama as `options.num_ctx` on every request and budgeted against by the pre-flight gate (capped at the model's trained length). Unset: the loaded model's live window, else the Modelfile, else Ollama's VRAM-tier default, else 4096. Changing it reloads the model once. |
 | `SUBCORTEX_DEFAULT_MAX_TOKENS` | `1024` | Server-side default `max_tokens` when caller omits it |
 | `SUBCORTEX_MAX_OUTPUT_TOKENS` | `4096` | Hard upper cap on `max_tokens` per local call |
 | `SUBCORTEX_ALLOWED_DIRS` | current working dir | Path-separated (`:` or `,`) allowlist for `file_paths` reads |

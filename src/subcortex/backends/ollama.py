@@ -76,6 +76,11 @@ def estimate_ollama_vram_tier_context(vram_total_mb: int | None) -> int | None:
     return 262144
 
 
+# Ollama's smallest documented default context (GPUs under 24 GiB). Used when nothing tells us
+# what the runtime can hold, so an unknown server is never asked for its model's trained maximum.
+UNKNOWN_RUNTIME_CONTEXT_FLOOR = 4096
+
+
 def _match_loaded_model(
     model_name: str, loaded_map: dict[str, LoadedModelInfo]
 ) -> LoadedModelInfo | None:
@@ -171,25 +176,35 @@ class OllamaBackend(InferenceBackend):
         show_data: dict[str, Any],
         vram_total_mb: int | None = None,
     ) -> tuple[int | None, int | None, str | None]:
-        """Return (trained_context_length, effective_context_length, source)."""
+        """Return (trained_context_length, effective_context_length, source).
+
+        The effective length is also the `num_ctx` sent with every chat request, so the
+        pre-flight budget and the runtime window are the same number by construction.
+        Order: an explicit configuration wins (it is sent, so Ollama loads at that size); else
+        the live window of an already-loaded model (sending it causes no reload); else the
+        Modelfile; else Ollama's VRAM-tier default; else a conservative floor. The trained
+        maximum is never sent as a guess, because an unknown server may not hold it.
+        """
         trained_ctx = _extract_trained_context_length(show_data)
         modelfile_ctx = _extract_modelfile_num_ctx(show_data)
 
+        def capped(value: int) -> int:
+            return min(value, trained_ctx) if trained_ctx else value
+
+        if self.default_num_ctx:
+            eff = capped(self.default_num_ctx)
+            return trained_ctx or eff, eff, "configured"
         if loaded_info and loaded_info.context_length:
             return trained_ctx or loaded_info.context_length, loaded_info.context_length, "live_ps"
         if modelfile_ctx:
-            eff = min(modelfile_ctx, trained_ctx) if trained_ctx else modelfile_ctx
+            eff = capped(modelfile_ctx)
             return trained_ctx or eff, eff, "modelfile"
-        if self.default_num_ctx:
-            eff = min(self.default_num_ctx, trained_ctx) if trained_ctx else self.default_num_ctx
-            return trained_ctx or eff, eff, "configured"
         vram_tier = estimate_ollama_vram_tier_context(vram_total_mb)
         if vram_tier is not None:
-            eff = min(vram_tier, trained_ctx) if trained_ctx else vram_tier
+            eff = capped(vram_tier)
             return trained_ctx or eff, eff, "vram_estimate"
-        if trained_ctx:
-            return trained_ctx, trained_ctx, "trained_fallback"
-        return None, None, None
+        eff = capped(UNKNOWN_RUNTIME_CONTEXT_FLOOR)
+        return trained_ctx or eff, eff, "unknown_runtime_floor"
 
     def resolve_effective_context(
         self,
@@ -197,7 +212,7 @@ class OllamaBackend(InferenceBackend):
         *,
         vram_total_mb: int | None = None,
     ) -> tuple[int | None, str | None]:
-        """Resolve effective context length for target Ollama model without mutating num_ctx."""
+        """Resolve the context window to budget against and send as `num_ctx`."""
         loaded_info: LoadedModelInfo | None = None
         try:
             loaded_map = self.get_loaded_models()
@@ -205,7 +220,7 @@ class OllamaBackend(InferenceBackend):
         except BackendError:
             loaded_info = None
 
-        if loaded_info and loaded_info.context_length:
+        if not self.default_num_ctx and loaded_info and loaded_info.context_length:
             return loaded_info.context_length, "live_ps"
 
         digest = loaded_info.digest if (loaded_info and loaded_info.digest) else ""
@@ -304,6 +319,10 @@ class OllamaBackend(InferenceBackend):
             options["temperature"] = request.temperature
         if request.max_tokens is not None:
             options["num_predict"] = request.max_tokens
+        if request.num_ctx is not None and request.num_ctx > 0:
+            # Set the window explicitly on every request. Without it Ollama uses a VRAM-based
+            # default (4k under 24 GiB) and trims oversized prompts from the front, silently.
+            options["num_ctx"] = int(request.num_ctx)
         if options:
             payload["options"] = options
 

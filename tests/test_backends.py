@@ -257,8 +257,18 @@ class BackendTests(unittest.TestCase):
                 )
             )
             self.assertTrue(res_cold.cold_start)
-            # Never inject per-request num_ctx into Ollama options
+            # No window on the request: nothing to send.
             self.assertNotIn("num_ctx", srv.last_chat_payload.get("options", {}))
+
+            # A window on the request is always sent as options.num_ctx.
+            backend.chat_stream(
+                InferenceRequest(
+                    model="llama3.1:8b",
+                    messages=[{"role": "user", "content": "Sized call"}],
+                    num_ctx=16384,
+                )
+            )
+            self.assertEqual(srv.last_chat_payload["options"]["num_ctx"], 16384)
         finally:
             srv.close()
 
@@ -293,6 +303,20 @@ class BackendTests(unittest.TestCase):
             cold_cfg = next(m for m in models_cfg if m.name == "llama3.1:8b")
             self.assertEqual(cold_cfg.effective_context_length, 16384)
             self.assertEqual(cold_cfg.effective_context_source, "configured")
+            # Configuration also wins over a loaded model's live window: it is sent, so Ollama
+            # reloads once at the configured size instead of staying at its default forever.
+            warm_cfg = next(m for m in models_cfg if m.name == "qwen2.5-coder:7b")
+            self.assertEqual(warm_cfg.effective_context_length, 16384)
+            self.assertEqual(warm_cfg.effective_context_source, "configured")
+            self.assertEqual(
+                backend_cfg.resolve_effective_context("qwen2.5-coder:7b"), (16384, "configured")
+            )
+
+            # Unknown VRAM (e.g. remote server), cold model, nothing configured: never guess the
+            # trained maximum; fall back to Ollama's smallest documented default.
+            cold_remote = next(m for m in backend.list_models() if m.name == "llama3.1:8b")
+            self.assertEqual(cold_remote.effective_context_length, 4096)
+            self.assertEqual(cold_remote.effective_context_source, "unknown_runtime_floor")
 
             # Verify capability_tier classification across model sizes & effective contexts
             from subcortex.models import classify_capability_tier, parse_parameter_size_billions
