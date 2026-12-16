@@ -5,6 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
+import shlex
+import shutil
 import sys
 import webbrowser
 from typing import Any
@@ -340,6 +343,112 @@ def _run_dashboard(args: argparse.Namespace) -> int:
     return 0
 
 
+def _usd(value: float | None) -> str:
+    if value is None:
+        return "n/a"
+    return f"{'-' if value < 0 else '+'}${abs(value):.4f}"
+
+
+def _print_ledger(report: dict[str, Any]) -> None:
+    b1, b2 = report["baselines"]["B1"], report["baselines"]["B2"]
+    a = report["assumptions"]
+    t = report["totals"]
+    cov = report["coverage"]
+    print(f"Outcome ledger ({report['window']})")
+    print(f"  B1 {b1['model']}: ${b1['input_per_1m']}/${b1['output_per_1m']} per MTok (inline)")
+    print(f"  B2 {b2['model']}: ${b2['input_per_1m']}/${b2['output_per_1m']} per MTok (cloud worker)")
+    print(
+        f"  engineer ${a['engineer_cost_per_second']:.4f}/s · {a['cloud_bytes_per_token']} B/token · "
+        f"W_cf(read) {a['W_cf_read_seconds']}s assumed · energy {a['energy']} · hardware {a['hardware_cost_mode']}"
+    )
+    print(
+        f"  coverage: {cov['linked_to_client_session']}/{cov['calls']} calls linked to a client session; "
+        f"native-read hook {'seen' if cov['native_read_hook_seen'] else 'not seen'}"
+    )
+    rate = "n/a" if t["success_rate"] is None else f"{t['success_rate'] * 100:.0f}%"
+    lb = "n/a" if t["success_lb95"] is None else f"{t['success_lb95'] * 100:.0f}%"
+    print(
+        f"\nTotals: {t['calls']} calls · success {t['successes']}/{t['calls']} ({rate}, lb95 {lb}) · "
+        f"blocked {t['blocked_seconds']:.1f}s · bloat {t['bloat_calls']}"
+    )
+    print(
+        f"  vs B1: N {_usd(t['B1']['N'])} · Θ(h=1) {_usd(t['B1']['theta_h1'])} · "
+        f"N_total {_usd(t['B1']['N_total_h1'])} (h=1) .. {_usd(t['B1']['N_total_h0'])} (h=0)"
+    )
+    print(f"  vs B2: N {_usd(t['B2']['N'])} · Θ not modelled")
+    if report["groups"]:
+        print("\nGroups:")
+        for g in report["groups"]:
+            print(
+                f"  {str(g['key'])[:28]:<28} n={g['calls']:<3} ok={g['successes']:<3} "
+                f"N1 {_usd(g['B1']['N']):>10}  Θ1 {_usd(g['B1']['theta_h1']):>10}  N2 {_usd(g['B2']['N']):>10}"
+            )
+    if report["calls"]:
+        print("\nCalls:")
+        print(f"  {'id':>4} {'class':<14} {'s':>1} {'S':>6} {'L':>6} {'R':>6} {'W_blk':>7} {'N1':>10} {'Θ1':>10} {'N2':>10}  why")
+        for r in report["calls"]:
+            tk, sec, u = r["tokens"], r["seconds"], r["usd"]
+            why = r["failed_by"] or ("bloat" if r["context_bloat"] else "")
+            print(
+                f"  {r['call_id']:>4} {str(r['task_class'] or '-')[:14]:<14} {r['s']:>1} "
+                f"{tk['S']:>6.0f} {tk['L']:>6.0f} {tk['R']:>6.0f} {sec['W_blk']:>6.1f}s "
+                f"{_usd(u['B1']['N']):>10} {_usd(u['B1']['theta_h1']):>10} {_usd(u['B2']['N']):>10}  {why}"
+            )
+    prov = cov.get("provenance") or {}
+    if prov:
+        print("\nProvenance (calls per label):")
+        for term, labels in prov.items():
+            print(f"  {term:<6} " + ", ".join(f"{k} {v}" for k, v in sorted(labels.items())))
+
+
+def _run_ledger(args: argparse.Namespace) -> int:
+    config = load_config(config_path=args.config)
+    service = SubcortexService(config)
+    try:
+        report = service.get_outcome_ledger(
+            window=args.window, by=args.by, client_session_id=args.session
+        )
+    finally:
+        service.close()
+    if not args.calls:
+        report["calls"] = report["calls"] if args.json else []
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        _print_ledger(report)
+    return 0
+
+
+def _hook_command_prefix() -> str:
+    exe = shutil.which("subcortex")
+    if exe:
+        return shlex.quote(exe)
+    return f"{shlex.quote(sys.executable)} -m subcortex"
+
+
+def _run_hook(args: argparse.Namespace) -> int:
+    from subcortex.client_session import hook_settings_snippet, run_hook
+    from subcortex.telemetry import TelemetryStore
+
+    if args.event == "config":
+        prefix = _hook_command_prefix()
+        if os.environ.get("SUBCORTEX_DB_PATH") or args.config:
+            # Hooks must write to the same DB as the MCP server.
+            extra = []
+            if os.environ.get("SUBCORTEX_DB_PATH"):
+                extra.append(f"SUBCORTEX_DB_PATH={shlex.quote(os.environ['SUBCORTEX_DB_PATH'])}")
+            if args.config:
+                extra.append(f"SUBCORTEX_CONFIG_PATH={shlex.quote(args.config)}")
+            prefix = " ".join(extra + [prefix])
+        print(json.dumps(hook_settings_snippet(prefix), indent=2))
+        return 0
+
+    def factory() -> TelemetryStore:
+        return TelemetryStore(load_config(config_path=args.config).db_path)
+
+    return run_hook(args.event, factory)
+
+
 def _build_main_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="subcortex",
@@ -351,7 +460,9 @@ def _build_main_parser() -> argparse.ArgumentParser:
             "  dashboard     Launch the interactive local web analytics & ROI dashboard\n"
             "  stats         Show local delegation ROI & performance telemetry\n"
             "  capabilities  Inspect local hardware, models, and observed performance\n"
-            "  config        Print resolved effective configuration (secrets redacted)"
+            "  config        Print resolved effective configuration (secrets redacted)\n"
+            "  ledger        Phase 0 outcome ledger: N, time value and totals vs B1/B2\n"
+            "  hook          Claude Code hook handlers (session-start, post-tool-use, config)"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -363,7 +474,9 @@ def _build_main_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args_list = list(sys.argv[1:] if argv is None else argv)
 
-    if args_list and args_list[0] in {"serve", "dashboard", "stats", "capabilities", "config"}:
+    if args_list and args_list[0] in {
+        "serve", "dashboard", "stats", "capabilities", "config", "ledger", "hook"
+    }:
         cmd = args_list[0]
         rest = args_list[1:]
 
@@ -426,6 +539,37 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--json", action="store_true", help="Output raw JSON.")
             p.add_argument("--config", default=None, help="Path to TOML configuration file.")
             return _run_capabilities(p.parse_args(rest))
+
+        if cmd == "ledger":
+            p = argparse.ArgumentParser(
+                prog="subcortex ledger",
+                description="Phase 0 outcome ledger: per-call net cost avoided and engineer-time value.",
+            )
+            p.add_argument(
+                "--window",
+                choices=["session", "24h", "7d", "30d", "all"],
+                default="all",
+                help="Calls to include (default: all). 'session' = latest client session.",
+            )
+            p.add_argument("--by", choices=["task_class", "model", "session", "day"], default=None)
+            p.add_argument("--session", default=None, help="Restrict to one client session id.")
+            p.add_argument("--calls", action="store_true", help="List every call's terms.")
+            p.add_argument("--json", action="store_true", help="Output raw JSON (always includes calls).")
+            p.add_argument("--config", default=None, help="Path to TOML configuration file.")
+            return _run_ledger(p.parse_args(rest))
+
+        if cmd == "hook":
+            p = argparse.ArgumentParser(
+                prog="subcortex hook",
+                description=(
+                    "Claude Code hook handlers. `session-start` and `post-tool-use` read the hook's "
+                    "JSON from stdin, record it, print nothing and always exit 0. `config` prints the "
+                    "settings.json fragment that installs them."
+                ),
+            )
+            p.add_argument("event", choices=["session-start", "post-tool-use", "config"])
+            p.add_argument("--config", default=None, help="Path to TOML configuration file.")
+            return _run_hook(p.parse_args(rest))
 
         if cmd == "config":
             p = argparse.ArgumentParser(

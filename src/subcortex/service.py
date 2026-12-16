@@ -11,6 +11,7 @@ from typing import Any
 from subcortex import __version__
 from subcortex.backends import InferenceBackend, OllamaBackend, create_backend
 from subcortex.backends.base import estimate_prompt_tokens
+from subcortex.client_session import ClientSessionLink
 from subcortex.config import SubcortexConfig
 from subcortex.files import build_prompt_with_files, load_files_from_specs
 from subcortex.hardware import discover_hardware
@@ -50,6 +51,10 @@ class SubcortexService:
         self._explicit_backend = backend is not None
         self._backend: InferenceBackend | None = backend
         self.session_id = session_id or uuid.uuid4().hex
+        # Row id of the most recent delegation_calls insert, so the protocol layer can link
+        # its exact I/O measurement (tool_io) to the call it belongs to.
+        self.last_call_id: int | None = None
+        self._client_link = ClientSessionLink()
         self._vram_total_mb_cache: int | None = None
         self._vram_probed = False
 
@@ -248,6 +253,10 @@ class SubcortexService:
             max_glob_files=self.config.max_glob_files,
         )
 
+        file_bytes: dict[str, int] = {}
+        for chunk in loaded_files.chunks:
+            file_bytes[chunk.resolved_path] = file_bytes.get(chunk.resolved_path, 0) + chunk.bytes_read
+
         # 2. Check rework heuristics before executing (line-range & instruction-hash aware)
         is_rework, rework_reason = self.telemetry.detect_rework(
             session_id=self.session_id,
@@ -348,7 +357,7 @@ class SubcortexService:
         except SubcortexError as exc:
             elapsed_ms = (time.perf_counter() - t_call_start) * 1000.0
             status = "timeout" if isinstance(exc, BackendTimeoutError) else "error"
-            self.telemetry.record_call(
+            self.last_call_id = self.telemetry.record_call(
                 DelegationRecord(
                     session_id=self.session_id,
                     timestamp=now_iso,
@@ -387,6 +396,7 @@ class SubcortexService:
                     instruction_hash=instruction_hash,
                     output_format=output_format_label,
                     file_specs=loaded_files.canonical_file_specs,
+                    file_bytes=file_bytes,
                 )
             )
             raise
@@ -441,7 +451,7 @@ class SubcortexService:
                 "cloud prompt cache may have expired."
             )
 
-        self.telemetry.record_call(
+        self.last_call_id = self.telemetry.record_call(
             DelegationRecord(
                 session_id=self.session_id,
                 timestamp=now_iso,
@@ -480,6 +490,8 @@ class SubcortexService:
                 instruction_hash=instruction_hash,
                 output_format=output_format_label,
                 file_specs=loaded_files.canonical_file_specs,
+                finish_reason=result.finish_reason,
+                file_bytes=file_bytes,
             )
         )
 
@@ -636,6 +648,64 @@ class SubcortexService:
         except Exception:
             # Never fail an MCP tool call because auxiliary event logging errored.
             return
+
+    def resolve_client_session(self) -> tuple[str | None, str | None]:
+        """Client (e.g. Claude Code) session id this server is serving, and how it was found."""
+        try:
+            return self._client_link.resolve(self.telemetry)
+        except Exception:
+            return None, None
+
+    def record_tool_io(
+        self,
+        *,
+        tool_name: str,
+        status: str,
+        accepted_at: float,
+        returned_at: float,
+        blocked_seconds: float,
+        args_bytes: int,
+        result_bytes: int,
+        call_id: int | None = None,
+        skip_id: int | None = None,
+    ) -> None:
+        """Record exact protocol-boundary I/O and timing for one tool call (best-effort)."""
+        client_sid, via = self.resolve_client_session()
+        try:
+            self.telemetry.record_tool_io(
+                server_session_id=self.session_id,
+                client_session_id=client_sid,
+                client_session_via=via,
+                tool_name=tool_name,
+                status=status,
+                accepted_at=accepted_at,
+                returned_at=returned_at,
+                blocked_seconds=blocked_seconds,
+                args_bytes=args_bytes,
+                result_bytes=result_bytes,
+                call_id=call_id,
+                skip_id=skip_id,
+            )
+        except Exception:
+            return
+
+    def get_outcome_ledger(
+        self,
+        *,
+        window: str = "all",
+        by: str | None = None,
+        client_session_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Phase 0 outcome ledger: per-call N, Θ and N_total against B1 and B2."""
+        from subcortex.ledger import build_ledger_report
+
+        return build_ledger_report(
+            self.telemetry,
+            self.config,
+            window=window,
+            by=by,
+            client_session_id=client_session_id,
+        )
 
     def get_dashboard_analytics(
         self,

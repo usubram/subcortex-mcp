@@ -99,6 +99,61 @@ CREATE TABLE IF NOT EXISTS delegation_skips (
 CREATE INDEX IF NOT EXISTS idx_skips_created_at ON delegation_skips(created_at);
 CREATE INDEX IF NOT EXISTS idx_skips_session_id ON delegation_skips(session_id);
 CREATE INDEX IF NOT EXISTS idx_skips_reason_code ON delegation_skips(reason_code);
+
+-- Phase 0 outcome ledger ------------------------------------------------------------------
+
+-- One row per client lifecycle event delivered by the Claude Code SessionStart hook.
+-- client_pid lets a stdio MCP server (a descendant of the same client process) find the
+-- client session it is serving; the newest row for that pid wins, so /clear and /resume
+-- re-key the server without a restart.
+CREATE TABLE IF NOT EXISTS client_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_session_id TEXT NOT NULL,
+    client_pid INTEGER,
+    source TEXT,
+    cwd TEXT,
+    transcript_path TEXT,
+    created_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_client_sessions_pid ON client_sessions(client_pid, created_at);
+CREATE INDEX IF NOT EXISTS idx_client_sessions_sid ON client_sessions(client_session_id);
+
+-- Files the cloud agent read natively (PostToolUse hook on Read). A delegated read only
+-- earns credit for source the cloud did not also read itself in the same client session.
+CREATE TABLE IF NOT EXISTS client_native_reads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_session_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_native_reads_sid ON client_native_reads(client_session_id);
+
+-- Exact I/O and timing of every MCP tool call, measured at the protocol boundary:
+-- args_bytes is what the cloud emitted (S), result_bytes is what it must ingest (L), and
+-- blocked_seconds is the synchronous interval the session waited (W_blk).
+CREATE TABLE IF NOT EXISTS tool_io (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    server_session_id TEXT NOT NULL,
+    client_session_id TEXT,
+    client_session_via TEXT,
+    tool_name TEXT NOT NULL,
+    status TEXT NOT NULL,
+    accepted_at REAL NOT NULL,
+    returned_at REAL NOT NULL,
+    blocked_seconds REAL NOT NULL,
+    synchronous INTEGER NOT NULL DEFAULT 1,
+    args_bytes INTEGER NOT NULL DEFAULT 0,
+    result_bytes INTEGER NOT NULL DEFAULT 0,
+    call_id INTEGER,
+    skip_id INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_tool_io_call_id ON tool_io(call_id);
+CREATE INDEX IF NOT EXISTS idx_tool_io_skip_id ON tool_io(skip_id);
+CREATE INDEX IF NOT EXISTS idx_tool_io_client_sid ON tool_io(client_session_id);
 """
 
 _MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -113,6 +168,8 @@ _MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("degenerate_output", "INTEGER NOT NULL DEFAULT 0"),
     ("degenerate_reason", "TEXT"),
     ("file_specs_json", "TEXT NOT NULL DEFAULT '[]'"),
+    ("finish_reason", "TEXT"),
+    ("file_bytes_json", "TEXT NOT NULL DEFAULT '{}'"),
 )
 
 _FILE_SPEC_RANGE_RE = re.compile(r"^(?P<path>.+):(?P<start>\d+)-(?P<end>\d+|EOF)$")
@@ -169,9 +226,13 @@ def _lookup_reference_pricing(model_name: str | None) -> ModelPricing:
     if ref in DEFAULT_PRICING_TABLE:
         return DEFAULT_PRICING_TABLE[ref]
     lowered = ref.lower()
-    for key, pricing in DEFAULT_PRICING_TABLE.items():
-        if key.lower() == lowered or lowered.startswith(key.lower()):
-            return pricing
+    matches = [
+        (len(key), pricing)
+        for key, pricing in DEFAULT_PRICING_TABLE.items()
+        if key.lower() == lowered or lowered.startswith(key.lower())
+    ]
+    if matches:
+        return max(matches, key=lambda m: m[0])[1]
     return DEFAULT_FALLBACK_PRICING
 
 
@@ -533,7 +594,7 @@ class TelemetryStore:
                     degenerate_output, degenerate_reason,
                     is_rework, rework_reason,
                     instruction_chars, instruction_preview, instruction_hash,
-                    output_format, file_specs_json
+                    output_format, file_specs_json, finish_reason, file_bytes_json
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?,
@@ -545,7 +606,7 @@ class TelemetryStore:
                     ?, ?,
                     ?, ?,
                     ?, ?, ?,
-                    ?, ?
+                    ?, ?, ?, ?
                 )
                 """,
                 (
@@ -586,6 +647,8 @@ class TelemetryStore:
                     record.instruction_hash,
                     record.output_format,
                     json.dumps(file_specs),
+                    record.finish_reason,
+                    json.dumps(record.file_bytes or {}),
                 ),
             )
             self._conn.commit()
@@ -613,6 +676,186 @@ class TelemetryStore:
             )
             self._conn.commit()
             return int(cur.lastrowid or 0)
+
+    # -- Phase 0 ledger capture ------------------------------------------------------------
+
+    def record_client_session(
+        self,
+        *,
+        client_session_id: str,
+        client_pid: int | None,
+        source: str | None,
+        cwd: str | None,
+        transcript_path: str | None,
+        created_at: float | None = None,
+    ) -> int:
+        """Persist one SessionStart hook event."""
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                INSERT INTO client_sessions (
+                    client_session_id, client_pid, source, cwd, transcript_path, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    client_session_id,
+                    client_pid,
+                    source,
+                    cwd,
+                    transcript_path,
+                    created_at if created_at is not None else time.time(),
+                ),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid or 0)
+
+    def latest_client_session_for_pid(
+        self, client_pid: int, *, not_before: float | None = None
+    ) -> str | None:
+        """Newest client session id registered by the hook for a client process."""
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT client_session_id FROM client_sessions
+                WHERE client_pid = ? AND created_at >= ?
+                ORDER BY created_at DESC, id DESC
+                LIMIT 1
+                """,
+                (client_pid, not_before if not_before is not None else 0.0),
+            ).fetchone()
+        return str(row["client_session_id"]) if row else None
+
+    def record_native_read(
+        self,
+        *,
+        client_session_id: str,
+        path: str,
+        tool_name: str,
+        created_at: float | None = None,
+    ) -> int:
+        """Persist one native file read by the cloud agent (PostToolUse hook)."""
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                INSERT INTO client_native_reads (client_session_id, path, tool_name, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    client_session_id,
+                    path,
+                    tool_name,
+                    created_at if created_at is not None else time.time(),
+                ),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid or 0)
+
+    def record_tool_io(
+        self,
+        *,
+        server_session_id: str,
+        client_session_id: str | None,
+        client_session_via: str | None,
+        tool_name: str,
+        status: str,
+        accepted_at: float,
+        returned_at: float,
+        blocked_seconds: float,
+        args_bytes: int,
+        result_bytes: int,
+        synchronous: bool = True,
+        call_id: int | None = None,
+        skip_id: int | None = None,
+    ) -> int:
+        """Persist exact protocol-boundary I/O and timing for one MCP tool call."""
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                INSERT INTO tool_io (
+                    server_session_id, client_session_id, client_session_via, tool_name, status,
+                    accepted_at, returned_at, blocked_seconds, synchronous,
+                    args_bytes, result_bytes, call_id, skip_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    server_session_id,
+                    client_session_id,
+                    client_session_via,
+                    tool_name,
+                    status,
+                    accepted_at,
+                    returned_at,
+                    max(0.0, blocked_seconds),
+                    1 if synchronous else 0,
+                    max(0, int(args_bytes)),
+                    max(0, int(result_bytes)),
+                    call_id,
+                    skip_id,
+                ),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid or 0)
+
+    def fetch_ledger_rows(self, *, since: float | None = None) -> dict[str, list[sqlite3.Row]]:
+        """Raw rows the outcome ledger resolves from. Terms are derived at read time, because
+        some (retries, escalations, native reads) are only known after the call."""
+        cutoff = since if since is not None else 0.0
+        with self._lock:
+            calls = self._conn.execute(
+                """
+                SELECT c.*, io.client_session_id AS io_client_session_id,
+                       io.blocked_seconds AS io_blocked_seconds,
+                       io.args_bytes AS io_args_bytes, io.result_bytes AS io_result_bytes,
+                       io.synchronous AS io_synchronous
+                FROM delegation_calls c
+                LEFT JOIN tool_io io ON io.call_id = c.id
+                WHERE c.created_at >= ?
+                ORDER BY c.created_at ASC, c.id ASC
+                """,
+                (cutoff,),
+            ).fetchall()
+            skips = self._conn.execute(
+                """
+                SELECT s.*, io.client_session_id AS io_client_session_id,
+                       io.args_bytes AS io_args_bytes
+                FROM delegation_skips s
+                LEFT JOIN tool_io io ON io.skip_id = s.id
+                WHERE s.created_at >= ?
+                ORDER BY s.created_at ASC, s.id ASC
+                """,
+                (cutoff,),
+            ).fetchall()
+            # Not windowed: a call inside the window is displaced by a native read of the same
+            # file anywhere in its client session, including before the window starts.
+            native_reads = self._conn.execute(
+                "SELECT client_session_id, path, created_at FROM client_native_reads"
+            ).fetchall()
+            client_sessions = self._conn.execute(
+                "SELECT * FROM client_sessions ORDER BY created_at ASC"
+            ).fetchall()
+            tool_io = self._conn.execute(
+                "SELECT * FROM tool_io WHERE accepted_at >= ? ORDER BY accepted_at ASC",
+                (cutoff,),
+            ).fetchall()
+        return {
+            "calls": calls,
+            "skips": skips,
+            "native_reads": native_reads,
+            "client_sessions": client_sessions,
+            "tool_io": tool_io,
+        }
+
+    def gpu_busy_seconds_between(self, start: float, end: float) -> float:
+        """Sum of local inference seconds in [start, end), for amortized hardware allocation."""
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT COALESCE(SUM(total_latency_ms), 0.0) AS ms FROM delegation_calls
+                WHERE created_at >= ? AND created_at < ? AND status = 'ok'
+                """,
+                (start, end),
+            ).fetchone()
+        return float(row["ms"] or 0.0) / 1000.0
 
     def get_skips_summary(
         self,

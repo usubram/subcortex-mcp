@@ -363,6 +363,52 @@ class MCPProtocolHandler:
         return _jsonrpc_error(req_id, -32601, f"Method not found: {method}"), False
 
     def _handle_tool_call(self, req_id: Any, params: dict[str, Any]) -> dict[str, Any]:
+        """Dispatch a tool call and record its exact I/O and blocked time for the ledger.
+
+        Measured here, at the protocol boundary, because this is what the cloud actually paid:
+        args_bytes is the JSON it emitted (S), result_bytes the text it must ingest (L), and
+        the interval between accept and return is time the session was blocked (W_blk).
+        """
+        accepted_at = time.time()
+        t0 = time.perf_counter()
+        self.service.last_call_id = None
+        response = self._dispatch_tool_call(req_id, params)
+        blocked = time.perf_counter() - t0
+        try:
+            tool_name = params.get("name")
+            arguments = params.get("arguments") or {}
+            result = response.get("result") if isinstance(response, dict) else None
+            if isinstance(tool_name, str) and isinstance(result, dict):
+                args_bytes = len(
+                    json.dumps(arguments, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+                )
+                result_bytes = sum(
+                    len(str(block.get("text", "")).encode("utf-8"))
+                    for block in (result.get("content") or [])
+                    if isinstance(block, dict)
+                )
+                skip_id: int | None = None
+                if tool_name == "record_delegation_skip" and not result.get("isError"):
+                    try:
+                        skip_id = int(json.loads(result["content"][0]["text"]).get("id"))
+                    except (KeyError, IndexError, TypeError, ValueError):
+                        skip_id = None
+                self.service.record_tool_io(
+                    tool_name=tool_name,
+                    status="error" if result.get("isError") else "ok",
+                    accepted_at=accepted_at,
+                    returned_at=accepted_at + blocked,
+                    blocked_seconds=blocked,
+                    args_bytes=args_bytes,
+                    result_bytes=result_bytes,
+                    call_id=self.service.last_call_id if tool_name == "run_local_llm" else None,
+                    skip_id=skip_id,
+                )
+        except Exception:  # pragma: no cover - measurement must never fail a tool call
+            logger.debug("tool_io recording failed", exc_info=True)
+        return response
+
+    def _dispatch_tool_call(self, req_id: Any, params: dict[str, Any]) -> dict[str, Any]:
         tool_name = params.get("name")
         arguments = params.get("arguments")
         if arguments is None:

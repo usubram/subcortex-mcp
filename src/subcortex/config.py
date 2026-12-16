@@ -15,9 +15,21 @@ from subcortex.models import ModelPricing
 # Users can override or extend this table via config.toml [pricing] or
 # SUBCORTEX_PRICE_INPUT_PER_1M / SUBCORTEX_PRICE_OUTPUT_PER_1M.
 DEFAULT_PRICING_TABLE: dict[str, ModelPricing] = {
-    # Anthropic Claude
-    "claude-opus-4-6": ModelPricing(15.0, 75.0),
+    # Anthropic Claude (base input / output, USD per MTok; platform.claude.com pricing, Dec 2026).
+    # Haiku 5.5 is listed at its <=100k-token prompt price.
+    "claude-fable-5-2": ModelPricing(8.0, 40.0),
+    "claude-fable-5-1": ModelPricing(10.0, 50.0),
+    "claude-fable-5": ModelPricing(10.0, 50.0),
+    "claude-opus-5-5": ModelPricing(4.0, 20.0),
+    "claude-opus-5": ModelPricing(5.0, 25.0),
+    "claude-opus-4-8": ModelPricing(5.0, 25.0),
+    "claude-opus-4-7": ModelPricing(5.0, 25.0),
+    "claude-opus-4-6": ModelPricing(5.0, 25.0),
+    "claude-opus-4-5": ModelPricing(5.0, 25.0),
     "claude-opus-4-1": ModelPricing(15.0, 75.0),
+    "claude-sonnet-5-5": ModelPricing(2.0, 10.0),
+    "claude-sonnet-5": ModelPricing(2.0, 10.0),
+    "claude-haiku-5-5": ModelPricing(0.10, 0.50),
     "claude-sonnet-4-6": ModelPricing(3.0, 15.0),
     "claude-sonnet-4-5": ModelPricing(3.0, 15.0),
     "claude-sonnet-4": ModelPricing(3.0, 15.0),
@@ -166,6 +178,19 @@ class SubcortexConfig:
     rolling_perf_window: int = 20
     cache_ttl_risk_seconds: float = 180.0
 
+    # Phase 0 outcome ledger (see `subcortex ledger`)
+    engineer_cost_per_hour: float = 75.0
+    cloud_bytes_per_token: float = 3.5
+    baseline_worker_model: str = "claude-haiku-5-5"
+    assumed_cloud_turn_seconds: float = 3.0
+    assumed_cloud_output_tps: float = 60.0
+    gpu_watts: float = 0.0  # 0 = not configured; energy is then reported as unset, not zero-cost
+    electricity_usd_per_kwh: float = 0.0
+    hardware_cost_mode: str = "marginal"  # "marginal" | "amortized"
+    hardware_monthly_usd: float = 0.0
+    retry_window_seconds: int = 1800
+    retry_path_jaccard: float = 0.5
+
     # Server & Observability
     transport: str = "stdio"  # "stdio" | "http"
     host: str = "127.0.0.1"
@@ -182,11 +207,18 @@ class SubcortexConfig:
             return ref, self.price_override
         if ref in self.pricing_table:
             return ref, self.pricing_table[ref]
-        # Case-insensitive or prefix match (e.g. "claude-sonnet-4-6-20260101")
+        # Case-insensitive or prefix match (e.g. "claude-sonnet-4-6-20260101"). The longest
+        # matching key wins, so "claude-opus-5-5-…" never resolves to "claude-opus-5".
         lowered = ref.lower()
+        best: tuple[int, ModelPricing] | None = None
         for key, pricing in self.pricing_table.items():
-            if key.lower() == lowered or lowered.startswith(key.lower()):
+            k = key.lower()
+            if k == lowered:
                 return ref, pricing
+            if lowered.startswith(k) and (best is None or len(k) > best[0]):
+                best = (len(k), pricing)
+        if best is not None:
+            return ref, best[1]
         return ref, DEFAULT_FALLBACK_PRICING
 
     def effective_allowed_dirs(self) -> list[Path]:
@@ -231,6 +263,20 @@ class SubcortexConfig:
                 "rolling_perf_window": self.rolling_perf_window,
                 "cache_ttl_risk_seconds": self.cache_ttl_risk_seconds,
             },
+            "ledger": {
+                "engineer_cost_per_hour": self.engineer_cost_per_hour,
+                "cloud_bytes_per_token": self.cloud_bytes_per_token,
+                "baseline_b1_model": ref_name,
+                "baseline_b2_model": self.baseline_worker_model,
+                "assumed_cloud_turn_seconds": self.assumed_cloud_turn_seconds,
+                "assumed_cloud_output_tps": self.assumed_cloud_output_tps,
+                "gpu_watts": self.gpu_watts,
+                "electricity_usd_per_kwh": self.electricity_usd_per_kwh,
+                "hardware_cost_mode": self.hardware_cost_mode,
+                "hardware_monthly_usd": self.hardware_monthly_usd,
+                "retry_window_seconds": self.retry_window_seconds,
+                "retry_path_jaccard": self.retry_path_jaccard,
+            },
             "server": {
                 "transport": self.transport,
                 "host": self.host,
@@ -272,6 +318,7 @@ def load_config(
     )
     sec_server = file_data.get("server", {}) if isinstance(file_data.get("server"), dict) else {}
     sec_pricing = file_data.get("pricing", {}) if isinstance(file_data.get("pricing"), dict) else {}
+    sec_ledger = file_data.get("ledger", {}) if isinstance(file_data.get("ledger"), dict) else {}
 
     def pick(env_key: str, section: dict[str, Any], key: str, default: Any) -> Any:
         if env_key in env and env[env_key] != "":
@@ -384,6 +431,35 @@ def load_config(
         ),
     )
 
+    def ledger_float(env_key: str, key: str, default: float, lo: float = 0.0) -> float:
+        return max(lo, _parse_float(pick(env_key, sec_ledger, key, default), default))
+
+    engineer_cost_per_hour = ledger_float("SUBCORTEX_ENGINEER_COST_PER_HOUR", "engineer_cost_per_hour", 75.0)
+    cloud_bytes_per_token = ledger_float("SUBCORTEX_CLOUD_BYTES_PER_TOKEN", "cloud_bytes_per_token", 3.5, 0.5)
+    baseline_worker_model = str(
+        pick("SUBCORTEX_BASELINE_WORKER_MODEL", sec_ledger, "baseline_worker_model", "claude-haiku-5-5")
+    ).strip() or "claude-haiku-5-5"
+    assumed_cloud_turn_seconds = ledger_float(
+        "SUBCORTEX_ASSUMED_CLOUD_TURN_SECONDS", "assumed_cloud_turn_seconds", 3.0
+    )
+    assumed_cloud_output_tps = ledger_float(
+        "SUBCORTEX_ASSUMED_CLOUD_OUTPUT_TPS", "assumed_cloud_output_tps", 60.0, 1.0
+    )
+    gpu_watts = ledger_float("SUBCORTEX_GPU_WATTS", "gpu_watts", 0.0)
+    electricity_usd_per_kwh = ledger_float("SUBCORTEX_ELECTRICITY_USD_PER_KWH", "electricity_usd_per_kwh", 0.0)
+    hardware_cost_mode = str(
+        pick("SUBCORTEX_HARDWARE_COST_MODE", sec_ledger, "hardware_cost_mode", "marginal")
+    ).strip().lower()
+    if hardware_cost_mode not in {"marginal", "amortized"}:
+        hardware_cost_mode = "marginal"
+    hardware_monthly_usd = ledger_float("SUBCORTEX_HARDWARE_MONTHLY_USD", "hardware_monthly_usd", 0.0)
+    retry_window_seconds = max(
+        0, _parse_int(pick("SUBCORTEX_RETRY_WINDOW_SECONDS", sec_ledger, "retry_window_seconds", 1800), 1800)
+    )
+    retry_path_jaccard = min(
+        1.0, ledger_float("SUBCORTEX_RETRY_PATH_JACCARD", "retry_path_jaccard", 0.5)
+    )
+
     transport = str(pick("SUBCORTEX_TRANSPORT", sec_server, "transport", "stdio")).strip().lower()
     if transport not in {"stdio", "http"}:
         transport = "stdio"
@@ -423,6 +499,17 @@ def load_config(
         rework_window_seconds=rework_window_seconds,
         rolling_perf_window=rolling_perf_window,
         cache_ttl_risk_seconds=cache_ttl_risk_seconds,
+        engineer_cost_per_hour=engineer_cost_per_hour,
+        cloud_bytes_per_token=cloud_bytes_per_token,
+        baseline_worker_model=baseline_worker_model,
+        assumed_cloud_turn_seconds=assumed_cloud_turn_seconds,
+        assumed_cloud_output_tps=assumed_cloud_output_tps,
+        gpu_watts=gpu_watts,
+        electricity_usd_per_kwh=electricity_usd_per_kwh,
+        hardware_cost_mode=hardware_cost_mode,
+        hardware_monthly_usd=hardware_monthly_usd,
+        retry_window_seconds=retry_window_seconds,
+        retry_path_jaccard=retry_path_jaccard,
         transport=transport,
         host=host,
         port=port,

@@ -47,6 +47,29 @@ rolling_perf_window = 20
 # Latency threshold (seconds) above which a call is flagged as cache_ttl_risk (default 180s vs 5m cloud cache TTL)
 cache_ttl_risk_seconds = 180.0
 
+[ledger]
+# Phase 0 outcome ledger (`subcortex ledger`). Env overrides: SUBCORTEX_<KEY in upper case>.
+# Loaded engineer cost; prices the time a session is blocked waiting on a delegation.
+engineer_cost_per_hour = 75.0
+# Bytes per cloud token used to turn measured bytes into tokens (S, L, R). Calibrate against
+# the client's own token counts; Claude 4.7+ tokenizers produce ~30% more tokens per byte.
+cloud_bytes_per_token = 3.5
+# B2 baseline: the cheapest capable cloud worker. B1 is telemetry.reference_model.
+baseline_worker_model = "claude-haiku-5-5"
+# Inline-alternative timing, used until client OpenTelemetry rates are ingested.
+assumed_cloud_turn_seconds = 3.0
+assumed_cloud_output_tps = 60.0
+# Local energy: both must be > 0, otherwise energy is reported as "unset".
+gpu_watts = 0.0
+electricity_usd_per_kwh = 0.0
+# "marginal" (hardware already owned, costs 0) or "amortized" (monthly cost ÷ GPU-busy seconds).
+hardware_cost_mode = "marginal"
+hardware_monthly_usd = 0.0
+# A later call in the same session and task class, overlapping >= this line-aware Jaccard
+# within the window, marks the earlier call as failed.
+retry_window_seconds = 1800
+retry_path_jaccard = 0.5
+
 [server]
 # Default transport: "stdio" or "http"
 transport = "stdio"

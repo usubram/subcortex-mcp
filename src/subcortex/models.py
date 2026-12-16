@@ -478,6 +478,8 @@ class DelegationRecord:
     instruction_hash: str | None = None
     output_format: str | None = None
     file_specs: list[str] = field(default_factory=list)
+    finish_reason: str | None = None
+    file_bytes: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
