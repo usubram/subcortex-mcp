@@ -187,6 +187,61 @@ Both handlers print nothing (SessionStart output would be added to the agent's c
 always exit 0. If you set `SUBCORTEX_DB_PATH` only in the MCP server's `env`, run
 `subcortex hook config` with the same variable set so the hooks write to the same database.
 
+### Code slicer: outlines and whole-function slices
+
+subcortex parses source files deterministically (no model call) to give two things:
+
+- **`get_file_outline`**: an MCP tool listing each file's classes, functions, methods and types
+  with their line ranges, so the client can pick tight `path:start-end` slices.
+- **Slice snapping**: a `path:start-end` slice passed to `run_local_llm` that cuts through a
+  function or method is widened to the whole definition (capped at 400 lines), so the local model
+  never sees half a function. Each widened slice is named in `warnings`; pass
+  `snap_to_symbols: false` to send ranges exactly as given.
+
+Python works out of the box through the stdlib `ast` module. For JavaScript, TypeScript/TSX, Go,
+Rust, Java, C, C++ and Bash, and for Python files with syntax errors, install the optional
+tree-sitter extra:
+
+```bash
+pip install 'subcortex-mcp[slicer]'
+```
+
+`get_local_capabilities` reports which backend each language uses (`slicer.languages`).
+Outlines are cached by content hash, so nothing can go stale.
+
+### Claude Code telemetry (measured spend, timing and outcomes)
+
+Claude Code exports per-request cost, tokens and timing, plus commits and pull requests, over
+OpenTelemetry. `subcortex otel serve` receives it (OTLP `http/json`, loopback only) into the same
+database, so the ledger uses **measured** cloud turn time instead of `assumed_cloud_turn_seconds`,
+and `subcortex outcomes` can report real cost per outcome.
+
+```bash
+subcortex otel serve          # run once per machine, e.g. as a user service
+subcortex otel config         # the `env` block to merge into ~/.claude/settings.json
+subcortex otel status         # what has been received
+```
+
+Only the fields the ledger needs are stored: per-request cost, tokens, duration and time to first
+token; prompt ids and timestamps; API error status codes; compactions; tool timing and MCP
+server/tool names; and the commit, pull request and active-time counters. Prompt text,
+responses, tool parameters and commands are dropped on arrival.
+
+### Session outcomes and the holdout
+
+`subcortex outcomes` reports, per Claude Code session and per arm:
+
+- **CPSO** = measured cloud spend ÷ outcomes (commits by default; `--outcome commits_and_prs`)
+- **FCPSO** = (cloud spend + local cost + engineer cost × agent-busy seconds) ÷ outcomes, at h = 1 and h = 0
+- busy seconds per outcome, compactions and rate-limit (429) errors per session
+
+Set `holdout_rate` (e.g. `0.15`) to hold out that share of sessions with delegation off. The arm
+is a hash of the client session id, so it is stable and needs no storage. In a holdout session,
+`get_local_capabilities` reports `delegation.enabled: false` and `run_local_llm` refuses with
+`error_type: "holdout"` before reading any file. The report compares arms on geometric-mean
+FCPSO with a 95% interval, and gives the observed log-cost spread and the sessions per arm it
+implies for detecting a 20% change.
+
 ## CLI Usage
 
 ```bash

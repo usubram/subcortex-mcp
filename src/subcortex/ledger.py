@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from subcortex.client_telemetry import session_rates
 from subcortex.config import SubcortexConfig
 from subcortex.telemetry import TelemetryStore, _parse_file_spec, _parse_files_json
 
@@ -391,7 +392,8 @@ def build_ledger_report(
 
     busy_cache: dict[tuple[float, float], float] = {}
     energy_on = config.gpu_watts > 0 and config.electricity_usd_per_kwh > 0
-    w_cf_read = config.assumed_cloud_turn_seconds  # n_rt = 1 native read round trip, E = 0
+    w_cf_assumed = config.assumed_cloud_turn_seconds  # n_rt = 1 native read round trip, E = 0
+    rates_cache: dict[str, dict[str, Any] | None] = {}
 
     rows: list[dict[str, Any]] = []
     for c in calls:
@@ -445,8 +447,19 @@ def build_ledger_report(
         O2 = local_cost + (1 - s) * spec_and_result + c.escalation_overhead_usd
         N2 = s * G2 - O2
 
-        W_cf = w_cf_read
-        c.prov["W_cf"] = "assumed"
+        # Read: W_cf = n_rt · t_turn with n_rt = 1 and E = 0. t_turn comes from the session's own
+        # API requests when client telemetry has them, else the configured assumption.
+        rates = None
+        if c.linked:
+            if c.group not in rates_cache:
+                rates_cache[c.group] = session_rates(store, c.group)
+            rates = rates_cache[c.group]
+        if rates is not None:
+            W_cf = 1 * rates["t_turn_s"]
+            c.prov["W_cf"] = "measured"
+        else:
+            W_cf = w_cf_assumed
+            c.prov["W_cf"] = "assumed"
         theta1 = c_eng * (s * W_cf - c.blocked_seconds)
 
         rows.append(
@@ -568,8 +581,8 @@ def build_ledger_report(
         "assumptions": {
             "cloud_bytes_per_token": bpt,
             "engineer_cost_per_second": round(c_eng, 6),
-            "W_cf_read_seconds": w_cf_read,
-            "W_cf_source": "assumed (assumed_cloud_turn_seconds) until client OpenTelemetry rates are ingested",
+            "W_cf_read_seconds": w_cf_assumed,
+            "W_cf_source": "measured per session from client OpenTelemetry when available, else assumed",
             "energy": "assumed" if energy_on else "unset",
             "hardware_cost_mode": config.hardware_cost_mode,
             "theta_B2": "not modelled in Phase 0",

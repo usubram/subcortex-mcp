@@ -138,6 +138,7 @@ class EndToEndMCPAndCLITests(unittest.TestCase):
             [
                 "get_local_capabilities",
                 "run_local_llm",
+                "get_file_outline",
                 "record_delegation_skip",
                 "get_local_llm_stats",
             ],

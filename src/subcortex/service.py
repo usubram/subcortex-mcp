@@ -6,12 +6,14 @@ import math
 import time
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
-from subcortex import __version__
+from subcortex import __version__, slicer
 from subcortex.backends import InferenceBackend, OllamaBackend, create_backend
 from subcortex.backends.base import conservative_prompt_tokens
 from subcortex.client_session import ClientSessionLink
+from subcortex.holdout import HOLDOUT, arm_for
 from subcortex.config import SubcortexConfig
 from subcortex.files import build_prompt_with_files, load_files_from_specs
 from subcortex.hardware import discover_hardware
@@ -107,6 +109,11 @@ class SubcortexService:
             return models[0].name
         return None
 
+    def delegation_arm(self) -> tuple[str, str | None]:
+        """(arm, client session id) for the session this server is serving."""
+        client_sid, _ = self.resolve_client_session()
+        return arm_for(client_sid, self.config.holdout_rate), client_sid
+
     def get_local_capabilities(self) -> dict[str, Any]:
         """Discover local hardware, models, warm/cold state, and rolling telemetry performance."""
         hardware = discover_hardware(self.config.backend_url)
@@ -135,8 +142,20 @@ class SubcortexService:
         warm_models = [m.name for m in models if m.loaded]
         ref_model, ref_pricing = self.config.resolve_pricing()
 
+        arm, _ = self.delegation_arm()
         return {
             "subcortex_version": __version__,
+            "delegation": {
+                "enabled": arm != HOLDOUT,
+                "arm": arm,
+                "reason": (
+                    "This session is in the randomized holdout: do the work yourself and do not "
+                    "call run_local_llm. Holdout sessions measure what delegation changes."
+                    if arm == HOLDOUT
+                    else None
+                ),
+            },
+            "slicer": slicer.availability(),
             "backend": {
                 "type": backend.backend_type,
                 "configured_type": self.config.backend_type,
@@ -217,12 +236,23 @@ class SubcortexService:
         temperature: float | None = None,
         max_tokens: int | None = None,
         include_line_numbers: bool = True,
+        snap_to_symbols: bool = True,
     ) -> dict[str, Any]:
         """Execute a generic local LLM delegation call with pass-by-reference file reading and telemetry."""
         if not isinstance(instruction, str) or not instruction.strip():
             raise SubcortexError(
                 "`instruction` must be a non-empty string.", error_type="invalid_argument"
             )
+
+        if self.config.holdout_rate > 0:
+            arm, _ = self.delegation_arm()
+            if arm == HOLDOUT:
+                # Refuse before any file is read or model is called, so the holdout arm stays clean.
+                raise SubcortexError(
+                    "Delegation is off for this session (randomized holdout). Do this subtask "
+                    "yourself; holdout sessions measure what delegation changes.",
+                    error_type="holdout",
+                )
 
         clean_tag = task_tag.strip() if isinstance(task_tag, str) and task_tag.strip() else None
         instruction_clean = instruction.strip()
@@ -252,6 +282,23 @@ class SubcortexService:
             max_total_bytes=self.config.max_total_bytes,
             max_glob_files=self.config.max_glob_files,
         )
+        if snap_to_symbols and loaded_files.chunks:
+            # Never hand the model half a function: grow ranges to whole definitions.
+            snapped, snap_notes = slicer.snap_chunk_specs(
+                loaded_files.chunks, max_file_bytes=self.config.max_file_bytes
+            )
+            if snapped is not None:
+                first_warnings = list(loaded_files.warnings)
+                loaded_files = load_files_from_specs(
+                    snapped,
+                    allowed_dirs=self.config.effective_allowed_dirs(),
+                    max_file_bytes=self.config.max_file_bytes,
+                    max_total_bytes=self.config.max_total_bytes,
+                    max_glob_files=self.config.max_glob_files,
+                )
+                loaded_files.warnings = first_warnings + snap_notes + [
+                    w for w in loaded_files.warnings if w not in first_warnings
+                ]
 
         file_bytes: dict[str, int] = {}
         for chunk in loaded_files.chunks:
@@ -716,6 +763,69 @@ class SubcortexService:
             by=by,
             client_session_id=client_session_id,
         )
+
+    def get_file_outline(self, *, file_paths: list[str | dict[str, Any]] | None) -> dict[str, Any]:
+        """Symbols with line ranges for each file. Deterministic; no model is called.
+
+        Paths go through the same sandbox as run_local_llm. A `path:start-end` entry limits the
+        result to symbols overlapping that range.
+        """
+        if not file_paths:
+            raise SubcortexError("`file_paths` must list at least one file.", error_type="invalid_argument")
+        loaded = load_files_from_specs(
+            file_paths,
+            allowed_dirs=self.config.effective_allowed_dirs(),
+            max_file_bytes=self.config.max_file_bytes,
+            max_total_bytes=self.config.max_total_bytes,
+            max_glob_files=self.config.max_glob_files,
+        )
+        files: list[dict[str, Any]] = []
+        missing_grammar = False
+        for chunk in loaded.chunks:
+            try:
+                raw = Path(chunk.resolved_path).read_bytes()
+            except OSError as exc:
+                loaded.warnings.append(f"Could not read {chunk.display_path}: {exc}")
+                continue
+            truncated = len(raw) > self.config.max_file_bytes
+            text = raw[: self.config.max_file_bytes].decode("utf-8", errors="replace")
+            outline = slicer.outline_text(chunk.resolved_path, text)
+            symbols = outline.symbols
+            if chunk.start_line is not None:
+                lo, hi = chunk.start_line, chunk.end_line or outline.lines
+                symbols = [s for s in symbols if s.line_start <= hi and s.line_end >= lo]
+            if outline.backend == slicer.NONE and outline.language is not None:
+                missing_grammar = True
+            files.append(
+                {
+                    "path": chunk.display_path,
+                    "language": outline.language,
+                    "backend": outline.backend,
+                    "lines": outline.lines,
+                    "has_errors": outline.has_errors,
+                    "truncated": truncated,
+                    "symbols": [
+                        {
+                            "name": s.qualname or s.name,
+                            "kind": s.kind,
+                            "line_start": s.line_start,
+                            "line_end": s.line_end,
+                            "signature": s.signature,
+                        }
+                        for s in symbols
+                    ],
+                }
+            )
+        result: dict[str, Any] = {"files": files, "warnings": loaded.warnings}
+        if missing_grammar:
+            result["install_hint"] = slicer.availability()["install_hint"]
+        return result
+
+    def get_outcomes(self, *, window: str = "30d") -> dict[str, Any]:
+        """Per-session fully loaded cost per outcome and the holdout comparison."""
+        from subcortex.outcomes import build_outcomes_report
+
+        return build_outcomes_report(self.telemetry, self.config, window=window)
 
     def get_dashboard_analytics(
         self,

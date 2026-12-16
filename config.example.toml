@@ -71,6 +71,11 @@ hardware_monthly_usd = 0.0
 # within the window, marks the earlier call as failed.
 retry_window_seconds = 1800
 retry_path_jaccard = 0.5
+# Share of Claude Code sessions randomly held out with delegation off (0 = no holdout; max 0.5).
+holdout_rate = 0.0
+# Where `subcortex otel serve` listens for Claude Code's OTLP http/json export.
+otel_host = "127.0.0.1"
+otel_port = 4318
 
 [server]
 # Default transport: "stdio" or "http"
