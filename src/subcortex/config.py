@@ -190,6 +190,10 @@ class SubcortexConfig:
     hardware_monthly_usd: float = 0.0
     retry_window_seconds: int = 1800
     retry_path_jaccard: float = 0.5
+    # Share of client sessions randomly held out with delegation off (0 = no holdout).
+    holdout_rate: float = 0.0
+    otel_host: str = "127.0.0.1"
+    otel_port: int = 4318
 
     # Server & Observability
     transport: str = "stdio"  # "stdio" | "http"
@@ -276,6 +280,8 @@ class SubcortexConfig:
                 "hardware_monthly_usd": self.hardware_monthly_usd,
                 "retry_window_seconds": self.retry_window_seconds,
                 "retry_path_jaccard": self.retry_path_jaccard,
+                "holdout_rate": self.holdout_rate,
+                "otel_receiver": f"http://{self.otel_host}:{self.otel_port}",
             },
             "server": {
                 "transport": self.transport,
@@ -460,6 +466,10 @@ def load_config(
         1.0, ledger_float("SUBCORTEX_RETRY_PATH_JACCARD", "retry_path_jaccard", 0.5)
     )
 
+    holdout_rate = min(0.5, ledger_float("SUBCORTEX_HOLDOUT_RATE", "holdout_rate", 0.0))
+    otel_host = str(pick("SUBCORTEX_OTEL_HOST", sec_ledger, "otel_host", "127.0.0.1")).strip() or "127.0.0.1"
+    otel_port = max(1, _parse_int(pick("SUBCORTEX_OTEL_PORT", sec_ledger, "otel_port", 4318), 4318))
+
     transport = str(pick("SUBCORTEX_TRANSPORT", sec_server, "transport", "stdio")).strip().lower()
     if transport not in {"stdio", "http"}:
         transport = "stdio"
@@ -510,6 +520,9 @@ def load_config(
         hardware_monthly_usd=hardware_monthly_usd,
         retry_window_seconds=retry_window_seconds,
         retry_path_jaccard=retry_path_jaccard,
+        holdout_rate=holdout_rate,
+        otel_host=otel_host,
+        otel_port=otel_port,
         transport=transport,
         host=host,
         port=port,

@@ -32,7 +32,9 @@ SERVER_INSTRUCTIONS = (
     "so subcortex reads files directly from disk instead of bloating cloud context. Always pass a tight `max_tokens` "
     "budget (server defaults to 1024 when omitted) and a short `task_tag`. If a pre-flight `context_overflow` error is "
     "returned, use its per-file token breakdown to retry with narrower line slices. For multi-step tasks where you "
-    "intentionally keep candidate subtasks in the cloud, call `record_delegation_skip` at most once per task."
+    "intentionally keep candidate subtasks in the cloud, call `record_delegation_skip` at most once per task. "
+    "`get_file_outline` lists a file's symbols with line ranges without calling any model; slices passed to "
+    "`run_local_llm` are widened to whole functions unless `snap_to_symbols` is false."
 )
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
@@ -142,7 +144,39 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                         "so local models cite accurate line ranges. Set false for raw text/config transforms."
                     ),
                 },
+                "snap_to_symbols": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": (
+                        "Widen `path:start-end` slices that cut through a function or method so the "
+                        "whole definition is sent (default true; capped at 400 lines). A warning names "
+                        "each widened slice."
+                    ),
+                },
             },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_file_outline",
+        "description": (
+            "Classes, functions, methods and types in each file with their line ranges, from a "
+            "deterministic parser (tree-sitter when installed, else Python's ast). No model is called "
+            "and nothing leaves the machine. Use it to choose `path:start-end` slices for "
+            "run_local_llm or for your own reads. A `path:start-end` entry lists only symbols "
+            "overlapping that range."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "file_paths": {
+                    "type": "array",
+                    "description": "Files, globs or `path:start-end` slices, as for run_local_llm.",
+                    "items": {"oneOf": [{"type": "string"}, {"type": "object"}]},
+                    "minItems": 1,
+                }
+            },
+            "required": ["file_paths"],
             "additionalProperties": False,
         },
     },
@@ -440,11 +474,15 @@ class MCPProtocolHandler:
                     temperature=arguments.get("temperature"),
                     max_tokens=arguments.get("max_tokens"),
                     include_line_numbers=arguments.get("include_line_numbers", True),
+                    snap_to_symbols=arguments.get("snap_to_symbols", True) is not False,
                 )
                 meta = {
                     "model": payload.get("model"),
                     "task_tag": payload.get("task_tag"),
                 }
+            elif tool_name == "get_file_outline":
+                payload = self.service.get_file_outline(file_paths=arguments.get("file_paths"))
+                meta = {"files": len(payload.get("files") or [])}
             elif tool_name == "record_delegation_skip":
                 payload = self.service.record_delegation_skip(
                     reason_code=arguments.get("reason_code", ""),

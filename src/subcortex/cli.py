@@ -9,6 +9,7 @@ import os
 import shlex
 import shutil
 import sys
+import time
 import webbrowser
 from typing import Any
 
@@ -359,7 +360,8 @@ def _print_ledger(report: dict[str, Any]) -> None:
     print(f"  B2 {b2['model']}: ${b2['input_per_1m']}/${b2['output_per_1m']} per MTok (cloud worker)")
     print(
         f"  engineer ${a['engineer_cost_per_second']:.4f}/s · {a['cloud_bytes_per_token']} B/token · "
-        f"W_cf(read) {a['W_cf_read_seconds']}s assumed · energy {a['energy']} · hardware {a['hardware_cost_mode']}"
+        f"W_cf(read) measured per session, else {a['W_cf_read_seconds']}s assumed · energy {a['energy']} · "
+        f"hardware {a['hardware_cost_mode']}"
     )
     print(
         f"  coverage: {cov['linked_to_client_session']}/{cov['calls']} calls linked to a client session; "
@@ -419,6 +421,102 @@ def _run_ledger(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_otel(args: argparse.Namespace) -> int:
+    from subcortex.client_telemetry import OTLPReceiver, claude_code_env, ensure_schema
+    from subcortex.telemetry import TelemetryStore
+
+    config = load_config(config_path=args.config)
+    host = args.host or config.otel_host
+    port = args.port if args.port is not None else config.otel_port
+    if args.action == "config":
+        print(json.dumps({"env": claude_code_env(host, port)}, indent=2))
+        return 0
+    store = TelemetryStore(config.db_path)
+    try:
+        if args.action == "status":
+            ensure_schema(store)
+            with store._lock:
+                ev = store._conn.execute(
+                    "SELECT COUNT(*) AS n, COUNT(DISTINCT session_id) AS s, MAX(received_at) AS last "
+                    "FROM client_otel_events"
+                ).fetchone()
+                mt = store._conn.execute("SELECT COUNT(*) AS n FROM client_otel_metrics").fetchone()
+            last = (
+                f"{time.time() - ev['last']:.0f}s ago" if ev["last"] else "never"
+            )
+            print(f"events {ev['n']} across {ev['s']} sessions · metric points {mt['n']} · last received {last}")
+            return 0
+        _configure_logging(config.log_level)
+        receiver = OTLPReceiver(store, host=host, port=port)
+        print(f"subcortex OTLP receiver (http/json) on http://{host}:{receiver.port}  → {config.db_path}")
+        print("Claude Code settings: `subcortex otel config`. Ctrl+C to stop.")
+        try:
+            receiver.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            receiver.stop()
+    finally:
+        store.close()
+    return 0
+
+
+def _print_outcomes(report: dict[str, Any]) -> None:
+    print(
+        f"Session outcomes ({report['window']}) · K = {report['outcome_definition']} · "
+        f"holdout rate {report['holdout_rate']:.0%} · engineer ${report['engineer_cost_per_second']:.4f}/s"
+    )
+    for name, arm in report["arms"].items():
+        if not arm["sessions"]:
+            print(f"  {name:<9} no sessions")
+            continue
+        print(
+            f"  {name:<9} n={arm['sessions']:<4} K={arm['outcomes_K']:<4} spend ${arm['cost_usd']:.2f} · "
+            f"CPSO ${arm['CPSO_usd']:.3f} · FCPSO ${arm['FCPSO_h1_usd']:.3f} (h=1) / ${arm['FCPSO_h0_usd']:.3f} (h=0) · "
+            f"busy/K {arm['busy_seconds_per_outcome']}s · compactions/s {arm['compactions_per_session']} · "
+            f"429s/s {arm['rate_limit_errors_per_session']}"
+        )
+    c = report["comparison"]
+    if "treatment_over_holdout" in c:
+        print(
+            f"  treatment ÷ holdout FCPSO: {c['treatment_over_holdout']} "
+            f"(95% CI {c['ci95'][0]}–{c['ci95'][1]}) · {c['status']}"
+        )
+    else:
+        print(f"  comparison: {c['status']}")
+    if "sessions_per_arm_for_20pct" in c:
+        print(
+            f"  observed log-cost SD {c['observed_sd_log']} → {c['sessions_per_arm_for_20pct']} sessions/arm "
+            "to detect a 20% change"
+        )
+    if report["sessions"]:
+        print(f"\n  {'session':<10} {'arm':<9} {'spend':>8} {'K':>3} {'busy':>7} {'deleg':>5} {'N1':>9} {'FCPSO1':>9}")
+        for r in report["sessions"][:25]:
+            print(
+                f"  {r['session'][:8]:<10} {r['arm']:<9} ${r['cost_usd']:>7.3f} {r['outcomes_K']:>3} "
+                f"{r['busy_seconds']:>6.0f}s {r['delegations']:>5} {_usd(r['ledger_N_B1_usd']):>9} "
+                f"${r['FCPSO_h1_usd']:>8.3f}"
+            )
+
+
+def _run_outcomes(args: argparse.Namespace) -> int:
+    from subcortex.outcomes import build_outcomes_report
+
+    config = load_config(config_path=args.config)
+    service = SubcortexService(config)
+    try:
+        report = build_outcomes_report(
+            service.telemetry, config, window=args.window, outcome=args.outcome
+        )
+    finally:
+        service.close()
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        _print_outcomes(report)
+    return 0
+
+
 def _hook_command_prefix() -> str:
     exe = shutil.which("subcortex")
     if exe:
@@ -462,7 +560,9 @@ def _build_main_parser() -> argparse.ArgumentParser:
             "  capabilities  Inspect local hardware, models, and observed performance\n"
             "  config        Print resolved effective configuration (secrets redacted)\n"
             "  ledger        Phase 0 outcome ledger: N, time value and totals vs B1/B2\n"
-            "  hook          Claude Code hook handlers (session-start, post-tool-use, config)"
+            "  hook          Claude Code hook handlers (session-start, post-tool-use, config)\n"
+            "  otel          OTLP receiver for Claude Code telemetry (serve, config, status)\n"
+            "  outcomes      Per-session cost per outcome and the holdout comparison"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -475,7 +575,7 @@ def main(argv: list[str] | None = None) -> int:
     args_list = list(sys.argv[1:] if argv is None else argv)
 
     if args_list and args_list[0] in {
-        "serve", "dashboard", "stats", "capabilities", "config", "ledger", "hook"
+        "serve", "dashboard", "stats", "capabilities", "config", "ledger", "hook", "otel", "outcomes"
     }:
         cmd = args_list[0]
         rest = args_list[1:]
@@ -557,6 +657,32 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--json", action="store_true", help="Output raw JSON (always includes calls).")
             p.add_argument("--config", default=None, help="Path to TOML configuration file.")
             return _run_ledger(p.parse_args(rest))
+
+        if cmd == "otel":
+            p = argparse.ArgumentParser(
+                prog="subcortex otel",
+                description=(
+                    "Receive Claude Code's OpenTelemetry export (OTLP http/json) into the telemetry DB. "
+                    "`serve` runs the receiver, `config` prints the Claude Code settings env block, "
+                    "`status` shows what has been received."
+                ),
+            )
+            p.add_argument("action", choices=["serve", "config", "status"])
+            p.add_argument("--host", default=None, help="Bind host (default 127.0.0.1).")
+            p.add_argument("--port", type=int, default=None, help="Bind port (default 4318).")
+            p.add_argument("--config", default=None, help="Path to TOML configuration file.")
+            return _run_otel(p.parse_args(rest))
+
+        if cmd == "outcomes":
+            p = argparse.ArgumentParser(
+                prog="subcortex outcomes",
+                description="Per-session cost per outcome (CPSO, FCPSO) and the holdout comparison.",
+            )
+            p.add_argument("--window", choices=["24h", "7d", "30d", "all"], default="30d")
+            p.add_argument("--outcome", choices=["commits", "commits_and_prs"], default="commits")
+            p.add_argument("--json", action="store_true", help="Output raw JSON.")
+            p.add_argument("--config", default=None, help="Path to TOML configuration file.")
+            return _run_outcomes(p.parse_args(rest))
 
         if cmd == "hook":
             p = argparse.ArgumentParser(
