@@ -360,6 +360,46 @@ Telemetry SQLite database is stored at `~/.local/share/subcortex/telemetry.db` (
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
+## Workflow evals
+
+`bench/workflows/` holds one test suite per way teams use AI agents and LLMs. Each case is a
+real task with mechanically computed ground truth, and runs under four arms, so you can see
+where a local model helps and where it does not:
+
+| arm | what runs | needs |
+|---|---|---|
+| `local` | the local model does the whole task through subcortex; nothing leaves the machine | `--endpoint` |
+| `cloud` | the frontier model alone (`claude -p`, no subcortex) | `--cloud` |
+| `hybrid-tool` | the frontier model with subcortex as an MCP server and a routing rule in `CLAUDE.md` | both |
+| `hybrid-draft` | the local model drafts the answer; the frontier model verifies and finalizes it | both |
+
+| suite | workflow | cases |
+|---|---|---|
+| `spec_driven` | spec-driven development (OpenSpec layout) | spec drift, traceability matrix, change progress |
+| `explore` | exploration and onboarding (this repo's own source at a pinned commit) | locate behaviour, env inventory, dependents |
+| `product` | product and requirements work | feedback themes (120 items), meeting action items |
+| `review` | review and governance | screen 14 or 4 pull requests against a checklist |
+| `docs` | docs and knowledge | stale documentation, public API inventory |
+| `ops` | operations and support | incident root cause across 4 services' logs, ticket routing |
+| `private_data` | data that must not leave the building | contract fields, personal-data inventory; counts what leaks to the cloud |
+
+Every arm writes the same `answer.json`, scored in [0, 1] against the ground truth. Each run also
+records cloud cost, tokens and turns, local calls and seconds, wall time, sensitive values that
+reached the frontier model, and the system (OS, machine) and local endpoint (hardware, runtime,
+quantization, model digest). It runs on Linux and macOS; endpoints in `bench/matrix.toml` can
+point at this machine, another machine on the LAN, or a Mac.
+
+```bash
+python3 -m bench.workflows list
+python3 -m bench.workflows run --suite review --case screen-sample --arm local --endpoint local-5060
+python3 -m bench.workflows run --suite ops --arm cloud --arm hybrid-draft --cloud claude-haiku-5-5 --endpoint mac
+python3 -m bench.workflows run --arm local --dry-run        # print the plan only
+python3 -m bench.workflows report bench/results/<run>
+```
+
+`tests/test_workflow_suites.py` checks every suite offline: fixtures build identically twice, each
+case scores its ideal answer 1.0 and an empty one lower, and every local pipeline runs end to end.
+
 ## Benchmark
 
 `bench/` runs the same prompt against the same code with different cloud models and different
