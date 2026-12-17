@@ -2,6 +2,7 @@
 
     refs     "path", "path:120-180", "path#Symbol" (a class, function or method, via the slicer)
     output   "answer" | "summary" | "findings" | "outline" | {"json_schema": {...}}
+             | {"fields": {...}, "per": "file"|"item"}  (checked extraction: subcortex.extraction)
 
 Every result is an envelope with `status` "ok", "refused" or "failed". A refusal is typed and
 immediate (`ctx_exceeded`, `policy`, `holdout`, …) and never a silent downgrade. `call_id` is a
@@ -18,7 +19,7 @@ from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from subcortex import slicer
+from subcortex import extraction, slicer
 from subcortex.capabilities import INSTRUCTION_MAX_CHARS
 from subcortex.files import _assert_in_sandbox, _resolve_base_dir, load_files_from_specs
 from subcortex.hardware import is_local_backend_url
@@ -51,6 +52,8 @@ def _normalize_output(output: Any) -> tuple[str, dict[str, Any] | None]:
         if mode not in ASK_OUTPUT_MODES:
             raise _invalid(f"`output` must be one of {', '.join(ASK_OUTPUT_MODES)} or {{\"json_schema\": {{...}}}}.")
         return mode, None
+    if isinstance(output, dict) and "fields" in output:
+        return "fields", output
     if isinstance(output, dict):
         schema = output.get("json_schema", output)
         if not isinstance(schema, dict) or not schema:
@@ -126,6 +129,7 @@ def run_ask(
             "Put context in files and pass them as refs."
         )
     mode, schema = _normalize_output(output)
+    spec = extraction.parse_spec(schema) if mode == "fields" else None
     if max_output_tokens is not None:
         try:
             max_output_tokens = int(max_output_tokens)
@@ -165,6 +169,12 @@ def run_ask(
         if cached is not None:
             return {**cached, "cached": True}
 
+    if spec is not None:
+        envelope = _run_fields(service, spec, key, instruction, specs, loaded, max_output_tokens, task_class, model)
+        if envelope["status"] == "ok" and config.ask_cache_ttl_seconds > 0:
+            service.telemetry.put_cached_ask(key, envelope)
+        return envelope
+
     output_format: str | dict[str, Any] | None = {
         "answer": None, "summary": SUMMARY_FORMAT, "findings": "findings", "json_schema": schema,
     }[mode]
@@ -196,6 +206,106 @@ def run_ask(
     if envelope["status"] == "ok" and not q.get("degenerate_reason") and config.ask_cache_ttl_seconds > 0:
         service.telemetry.put_cached_ask(key, envelope)
     return envelope
+
+
+FIELD_OUTPUT_TOKENS = 45  # per field: value, quote and JSON punctuation
+RECORD_OUTPUT_TOKENS = 30
+
+
+ITEMS_PER_FILE_GUESS = 12  # per "item" the count is unknown up front
+
+
+def _fields_budget(spec: extraction.Spec, n_files: int, given: int | None, cap: int | None = None) -> int:
+    per_record = RECORD_OUTPUT_TOKENS + FIELD_OUTPUT_TOKENS * len(spec.fields)
+    if spec.per == "item":
+        # unknown number of items: plan for many, but never refuse for it; the cap bounds it
+        need = 100 + per_record * ITEMS_PER_FILE_GUESS * n_files
+        return max(given or 0, min(need, cap or need))
+    return max(given or 0, 100 + per_record * n_files)
+
+
+def _overflow(key: str, exc: ContextOverflowError) -> dict[str, Any]:
+    d = exc.details or {}
+    return _refused(key, "ctx_exceeded", {
+        "needed_tokens": d.get("projected_total_tokens"),
+        "budget_tokens": d.get("budget_tokens"),
+        "ctx_runtime": d.get("effective_context_length"),
+        "files": [{"path": f["path"], "lines": f["lines"], "estimated_tokens": f["estimated_tokens"]}
+                  for f in d.get("files") or []],
+        "hint": "Split the refs into smaller batches.",
+    })
+
+
+def _run_fields(service: SubcortexService, spec: extraction.Spec, key: str, instruction: str,
+                specs: list[Any], loaded: Any, max_output_tokens: int | None, task_class: str | None,
+                model: str | None) -> dict[str, Any]:
+    """Checked extraction: ask, check every field against the files, re-ask failed fields once."""
+    config = service.config
+    budget = _fields_budget(spec, len(loaded.chunks), max_output_tokens, config.max_output_tokens)
+    if budget > config.max_output_tokens:
+        per = max(1, (config.max_output_tokens - 100)
+                  // (RECORD_OUTPUT_TOKENS + FIELD_OUTPUT_TOKENS * len(spec.fields)))
+        return _refused(key, "too_many_fields", {
+            "needed_output_tokens": budget, "max_output_tokens": config.max_output_tokens,
+            "hint": f"Split the refs into batches of at most {per} files.",
+        })
+
+    def run(spec_: extraction.Spec, refs_: list[Any], n_files: int, text: str, call_key: str,
+            given: int | None = None) -> dict[str, Any]:
+        return service.delegate(instruction=text, file_paths=refs_, output_format=extraction.local_schema(spec_),
+                                task_tag=task_class, model=model,
+                                max_tokens=_fields_budget(spec_, n_files, given, config.max_output_tokens),
+                                call_key=call_key)
+
+    try:
+        raw = run(spec, specs, len(loaded.chunks), instruction + "\n\n" + extraction.local_instructions(spec), key,
+                  max_output_tokens)
+    except ContextOverflowError as exc:
+        return _overflow(key, exc)
+    except BackendError as exc:
+        return {"call_id": key, "status": "failed", "error": {"type": exc.error_type, "message": str(exc)[:500]}}
+    raws = [raw]
+    first_row = service.last_call_id
+    report = extraction.verify(raw.get("response") or "", loaded.chunks, spec)
+    if not report.parsed:
+        env = _envelope(key, "json_schema", raw)
+        env["output"] = "fields"
+        return env
+
+    failed = [o for o in report.outcomes if o.status == extraction.FAILED]
+    if failed:
+        by_path = {c.display_path: c.resolved_path for c in loaded.chunks}
+        files = sorted({o.file for o in failed})
+        sub = spec.subset({o.field for o in failed})
+        retry_text = instruction + "\n\n" + extraction.retry_instructions(sub, [
+            {"file": o.file, "field": o.field, "value": o.value, "quote": o.quote, "why": o.why} for o in failed])
+        try:
+            raw2 = run(sub, [by_path[f] for f in files], len(files), retry_text, key + ":retry")
+            raws.append(raw2)
+            sub_loaded = [c for c in loaded.chunks if c.display_path in files]
+            extraction.merge_retry(report, extraction.verify(raw2.get("response") or "", sub_loaded, sub))
+        except (ContextOverflowError, BackendError):
+            pass  # keep the first answer; its failed fields stay failed and are reported
+
+    result = extraction.cloud_result(report)
+    if report.unknown_files:
+        result["checks"]["records_for_unknown_files"] = report.unknown_files
+    if first_row is not None:
+        service.telemetry.set_call_checks(first_row, result["checks"])
+    usage_in = sum((r.get("usage") or {}).get("prompt_tokens") or 0 for r in raws)
+    usage_out = sum((r.get("usage") or {}).get("completion_tokens") or 0 for r in raws)
+    latency = sum(((r.get("performance") or {}).get("total_latency_ms") or 0.0) for r in raws) / 1000.0
+    return {
+        "call_id": key,
+        "status": "ok",
+        "output": "fields",
+        "result": result,
+        "model": raw.get("model"),
+        "tokens": {"local_in": usage_in, "local_out": usage_out,
+                   "returned": len(json.dumps(result, ensure_ascii=False).encode("utf-8"))},
+        "latency_s": round(latency, 2),
+        "local_calls": len(raws),
+    }
 
 
 def _envelope(key: str, mode: str, raw: dict[str, Any]) -> dict[str, Any]:

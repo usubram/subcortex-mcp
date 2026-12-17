@@ -51,6 +51,13 @@ class TelemetryStore(AnalyticsMixin):
             "CREATE INDEX IF NOT EXISTS idx_delegation_calls_call_key ON delegation_calls(call_key)"
         )
 
+    def set_call_checks(self, row_id: int, checks: dict[str, Any]) -> None:
+        """Attach the field-check counts of a checked extraction to its first local call."""
+        with self._lock:
+            self._conn.execute("UPDATE delegation_calls SET checks_json = ? WHERE id = ?",
+                               (json.dumps(checks, sort_keys=True), row_id))
+            self._conn.commit()
+
     def close(self) -> None:
         with self._lock:
             self._conn.close()

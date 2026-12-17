@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -154,3 +155,47 @@ class WorkflowSuiteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AnalyzeTests(unittest.TestCase):
+    """The analysis report states in words what each run did, against a cloud-only baseline."""
+
+    def _cell(self, d, arm, tools, cost, requests, feedback=None):
+        from bench.workflows.analyze import _cell_dir
+        row = {"suite": "s", "case": "c", "arm": arm, "cloud": "claude-sonnet-5-5",
+               "endpoint": "ep" if arm != "cloud" else None, "repeat": 0, "quality": 1.0, "score": {},
+               "cost_usd": cost, "requests": requests, "wall_s": 10.0, "duration_api_ms": 8000,
+               "output_tokens": 100, "cache_read_tokens": 1000, "cache_write_tokens": 500, "input_tokens": 1,
+               "egress_count": 9 if arm != "cloud" else 52}
+        cell = _cell_dir(d, row)
+        cell.mkdir(parents=True)
+        content = [{"type": "tool_use", "id": f"t{i}", "name": n, "input": i_} for i, (n, i_) in enumerate(tools)]
+        (cell / "claude.jsonl").write_text(json.dumps({"type": "assistant", "message": {"id": "m", "content": content}}))
+        if feedback:
+            con = sqlite3.connect(cell / "subcortex.db")
+            con.execute("CREATE TABLE delegation_calls (call_key, status, error_type, output_format, prompt_tokens, "
+                        "completion_tokens, total_latency_ms, finish_reason, checks_json)")
+            con.execute("INSERT INTO delegation_calls VALUES ('k','ok',NULL,'json',100,50,20000,'stop',"
+                        "'{\"fields\": 7, \"verified\": 5, \"judge\": 2}')")
+            con.execute("CREATE TABLE call_feedback (event, reason_code, note)")
+            con.execute("INSERT INTO call_feedback VALUES (?, ?, ?)", feedback)
+            con.commit()
+            con.close()
+        return row
+
+    def test_verdicts_name_what_happened(self):
+        from bench.workflows.analyze import analyze
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t) / "20260101T000000Z-wf"
+            rows = [self._cell(d, "cloud", [("Read", {"file_path": "a"})], 0.05, 4),
+                    self._cell(d, "hybrid-tool", [("mcp__subcortex__ask", {"refs": ["a"], "output": {"fields": {}}}),
+                                                  ("Read", {"file_path": "a"})], 0.10, 8,
+                               ("reject", "incomplete", "missed IBANs"))]
+            (d / "runs.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+            text = analyze([d]).read_text()
+        self.assertIn("delegated, but Claude rejected the result and redid the work", text)
+        self.assertIn('"missed IBANs"', text)
+        self.assertIn("5 verified, 2 for Claude to judge", text)
+        self.assertIn("(+100%)", text)
+        self.assertIn("Model requests 8 vs 4", text)
+        self.assertIn("ask(output=fields, 1 ref(s)) → Read", text)

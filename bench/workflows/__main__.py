@@ -104,7 +104,14 @@ def main() -> int:
     c.add_argument("--dry-run", action="store_true", help="print the entries without writing them")
     rp = sub.add_parser("report", help="rebuild summary.md for a results directory")
     rp.add_argument("dir", type=Path)
+    an = sub.add_parser("analyze", help="explain runs in plain sentences: verdicts, side-by-side, run cards")
+    an.add_argument("dirs", type=Path, nargs="+", help="results directories (cloud-only baselines can come from any)")
+    an.add_argument("--out", type=Path, help="default: analysis.md in the newest directory")
     args = ap.parse_args()
+    if args.cmd == "analyze":
+        from bench.workflows.analyze import analyze
+        print(analyze(args.dirs, args.out))
+        return 0
     if args.cmd == "list":
         return cmd_list(args)
     if args.cmd == "calibrate":

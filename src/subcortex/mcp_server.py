@@ -64,7 +64,9 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": (
             "Read-only query by a local model over files subcortex reads from disk. Returns a bounded, "
             "schema-valid result; with output `findings`, only citations whose quotes check out against the "
-            "cited lines. Refuses (status `refused`, typed code) instead of truncating."
+            "cited lines; with output `fields`, extracted values each checked against the text it was taken "
+            "from (failed fields re-asked once), with the quote of every field left to judge. Refuses "
+            "(status `refused`, typed code) instead of truncating."
         ),
         "inputSchema": {
             "type": "object",
@@ -84,12 +86,21 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "description": (
                         "`answer` (default), `summary`, `findings` (each {file, line_start, line_end, quote, "
                         "claim, confidence}, quote-checked), `outline` (symbols with line ranges; no model "
-                        "call), or {\"json_schema\": {...}}."
+                        "call), {\"json_schema\": {...}}, or checked extraction {\"fields\": {name: type | "
+                        "{type: text|integer|number|boolean|date, verbatim: bool, after: \"anchor phrase\"}}, "
+                        "\"per\": \"file\" (one record per file, keyed by file name) | \"item\"}. `after` "
+                        "means the value is exactly the text following that phrase; `verbatim` means copied "
+                        "as written. Only anchored (`after`) text, numbers and dates can come back "
+                        "`verified`; other text and booleans come back to `judge`, with their quotes. Result: "
+                        "records, checks {verified, judge, failed}, and review (quotes of fields not verified)."
                     ),
                     "oneOf": [
                         {"type": "string", "enum": ["answer", "summary", "findings", "outline"]},
                         {"type": "object", "properties": {"json_schema": {"type": "object"}},
                          "required": ["json_schema"]},
+                        {"type": "object", "properties": {"fields": {"type": "object"},
+                                                          "per": {"type": "string", "enum": ["file", "item"]}},
+                         "required": ["fields"]},
                     ],
                 },
                 "max_output_tokens": {"type": "integer", "minimum": 1, "description": "Output budget; keep it small."},

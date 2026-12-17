@@ -132,12 +132,17 @@ tokens, does not count against your usage limits, and keeps the data on this mac
 1. Call `capabilities` before you start a task. `measured` lists the local model's scored accuracy
    per kind of work (extraction, inventory, classification, ...) on tasks with known answers.
 2. If the task is a kind measured at 0.9 or higher, give it to the local model with `ask`, whatever
-   the size of the input: pass the files as `refs` (paths or globs) and ask for a `json_schema`
-   output. Split many items into batches.
+   the size of the input: pass the files as `refs` (paths or globs). For extraction use the output
+   `{"fields": {...}}`: give each field a type, and give text that follows a label or phrase as
+   `after` (e.g. `"after": "Invoice number:"`), so subcortex can check it; other text comes back
+   for you to judge from its quote. Add a short `description` where the field's name differs from
+   the files' wording. Split many items into batches.
 3. If the task or the repository says the data is private or must not leave the machine, use `ask`
    and do not read those files yourself.
-4. Check results in proportion to the measured accuracy: spot-check at 0.95 or higher; verify
-   against the sources below that. Do kinds measured below 0.7, and kinds not measured, yourself.
+4. Fields `ask` reports as `verified` were checked against the files by subcortex: use them as they
+   are. For each field under `review` (`judge` or `failed`), decide from its quote, and open a file
+   only when the quote is not enough. For other outputs, spot-check at 0.95 or higher and verify
+   below that. Do kinds measured below 0.7, and kinds not measured, yourself.
 5. After using a result, call `feedback` with its `call_id` (accept, or reject with a reason). If
    you decide not to delegate, call `feedback` with event `skip` and the reason.
 ```

@@ -21,6 +21,7 @@ import json
 import os
 import platform
 import shutil
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -49,12 +50,17 @@ tokens, does not count against your usage limits, and keeps the data on this mac
 1. Call `capabilities` before you start a task. `measured` lists the local model's scored accuracy
    per kind of work (extraction, inventory, classification, ...) on tasks with known answers.
 2. If the task is a kind measured at 0.9 or higher, give it to the local model with `ask`, whatever
-   the size of the input: pass the files as `refs` (paths or globs) and ask for a `json_schema`
-   output. Split many items into batches.
+   the size of the input: pass the files as `refs` (paths or globs). For extraction use the output
+   `{"fields": {...}}`: give each field a type, and give text that follows a label or phrase as
+   `after` (e.g. `"after": "Invoice number:"`), so subcortex can check it; other text comes back
+   for you to judge from its quote. Add a short `description` where the field's name differs from
+   the files' wording. Split many items into batches.
 3. If the task or the repository says the data is private or must not leave the machine, use `ask`
    and do not read those files yourself.
-4. Check results in proportion to the measured accuracy: spot-check at 0.95 or higher; verify
-   against the sources below that. Do kinds measured below 0.7, and kinds not measured, yourself.
+4. Fields `ask` reports as `verified` were checked against the files by subcortex: use them as they
+   are. For each field under `review` (`judge` or `failed`), decide from its quote, and open a file
+   only when the quote is not enough. For other outputs, spot-check at 0.95 or higher and verify
+   below that. Do kinds measured below 0.7, and kinds not measured, yourself.
 5. After using a result, call `feedback` with its `call_id` (accept, or reject with a reason). If
    you decide not to delegate, call `feedback` with event `skip` and the reason.
 """
@@ -243,6 +249,22 @@ class Local:
                 "local_seconds": round(sum(c["seconds"] for c in self.calls), 1),
                 "local_in": sum(t.get("local_in") or 0 for t in toks),
                 "local_out": sum(t.get("local_out") or 0 for t in toks)}
+
+
+def db_local_stats(db: Path) -> dict[str, Any]:
+    """Local calls as subcortex recorded them in a run's own database (what the agent delegated)."""
+    if not db.exists():
+        return {"local_calls": 0, "local_seconds": 0.0, "local_in": 0, "local_out": 0}
+    con = sqlite3.connect(db)
+    try:
+        rows = con.execute("SELECT status, prompt_tokens, completion_tokens, total_latency_ms "
+                           "FROM delegation_calls").fetchall()
+    finally:
+        con.close()
+    return {"local_calls": len(rows), "local_ok": sum(1 for r in rows if r[0] == "ok"),
+            "local_failed": sum(1 for r in rows if r[0] != "ok"),
+            "local_seconds": round(sum(r[3] or 0 for r in rows) / 1000, 1),
+            "local_in": sum(r[1] or 0 for r in rows), "local_out": sum(r[2] or 0 for r in rows)}
 
 
 def make_local(ep: dict[str, Any], run: dict[str, Any], workdir: Path, db: Path) -> Local:
@@ -566,6 +588,8 @@ def run_cells(suites: dict[str, Suite], selection: dict[str, list[str] | None], 
                 row["draft_score"] = case.score(draft, case.truth) if draft is not None else None
         if arm in NEEDS_CLOUD:
             row.update(run_claude(case, arm, cloud, workdir, run, cell_dir, ep, db))
+            if arm == "hybrid-tool":
+                row.update(db_local_stats(db))  # the calls Claude made through the MCP server
         else:
             row["egress_count"] = 0
         row["wall_s"] = round(time.monotonic() - t0, 1)

@@ -182,6 +182,8 @@ _MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("citations_total", "INTEGER"),
     ("citations_verified", "INTEGER"),
     ("call_key", "TEXT"),
+    # `fields` output: the check counts of the whole ask (verified/judge/failed/retried), on its first call
+    ("checks_json", "TEXT"),
 )
 
 _FILE_SPEC_RANGE_RE = re.compile(r"^(?P<path>.+):(?P<start>\d+)-(?P<end>\d+|EOF)$")
