@@ -97,9 +97,10 @@ def _score_fields(a: Any, truth: dict[str, dict[str, Any]]) -> dict[str, Any]:
         for k, v in fields.items():
             total += 1
             gv = g.get(k)
-            ok = (norm(gv) == norm(v)) if isinstance(v, str) else gv == v
-            if k == "governing_law" and isinstance(gv, str):
-                ok = norm(v).replace("the ", "") in norm(gv) or norm(gv).replace("the ", "") in norm(v)
+            # strings must match as written (case, spacing and a final full stop aside): the prompt
+            # asks for governing_law "as written after 'laws of'", so "Oregon" for "the State of
+            # Oregon" is wrong. An earlier substring match scored it right.
+            ok = (norm(gv).rstrip(".") == norm(v).rstrip(".")) if isinstance(v, str) else gv == v
             right += ok
             if not ok:
                 wrong.append(f"{cid}.{k}")

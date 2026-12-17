@@ -131,6 +131,17 @@ class WorkflowSuiteTests(unittest.TestCase):
         for want in ("> plan", "**tool call** `Read`", "50 chars", "... [cut]", "subcortex=connected", "## Result"):
             self.assertIn(want, t)
 
+    def test_governing_law_is_scored_as_written(self):
+        with tempfile.TemporaryDirectory() as d:
+            case = {c.id: c for c in SUITES["private_data"].materialize(Path(d))}["contract-fields"]
+        cid = next(c for c, f in case.truth.items() if f["governing_law"] == "the State of Oregon")
+        answer = {"contracts": {c: dict(f) for c, f in case.truth.items()}}
+        answer["contracts"][cid]["governing_law"] = "The State of Oregon."
+        self.assertEqual(case.score(answer, case.truth)["quality"], 1.0)
+        for wrong in ("Oregon", "State of Oregon", "the State of Oregon, USA"):
+            answer["contracts"][cid]["governing_law"] = wrong
+            self.assertEqual(case.score(answer, case.truth)["wrong"], [f"{cid}.governing_law"], wrong)
+
     def test_sensitive_values_are_in_the_fixture(self):
         suite = SUITES["private_data"]
         with tempfile.TemporaryDirectory() as d:
