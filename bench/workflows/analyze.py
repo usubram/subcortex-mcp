@@ -81,6 +81,7 @@ def load(dirs: list[Path]) -> list[dict[str, Any]]:
             evs = _events(cell)
             r["_steps"] = steps(evs)
             r["_ask_checks"] = ask_checks(evs)
+            r["_ask_results"] = ask_results(evs)
             if r.get("requests") is None and evs:  # rows from before the harness counted requests
                 from bench.workflows.core import request_stats
                 r["requests"] = request_stats((cell / "claude.jsonl").read_text())["n"]
@@ -120,6 +121,27 @@ def steps(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 if b.get("type") == "tool_result" and b.get("is_error") and b.get("tool_use_id") in by_id:
                     by_id[b["tool_use_id"]]["blocked"] = True
     return out
+
+
+def ask_results(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The `ask` results the agent received, as parsed JSON envelopes."""
+    found: list[dict[str, Any]] = []
+    for e in events:
+        if e.get("type") != "user" or not isinstance((e.get("message") or {}).get("content"), list):
+            continue
+        for b in e["message"]["content"]:
+            if b.get("type") != "tool_result":
+                continue
+            c = b.get("content")
+            texts = [c] if isinstance(c, str) else [x.get("text", "") for x in c or [] if isinstance(x, dict)]
+            for t in texts:
+                try:
+                    env = json.loads(t)
+                except (json.JSONDecodeError, TypeError):
+                    continue
+                if isinstance(env, dict) and "call_id" in env and isinstance(env.get("result"), dict):
+                    found.append(env)
+    return found
 
 
 def ask_checks(events: list[dict[str, Any]]) -> dict[str, int]:
@@ -198,6 +220,109 @@ def facts(r: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ------------------------------------------------------------------------------------------- blame
+
+
+def wrong_items(score: dict[str, Any] | None) -> list[str]:
+    """A scorer's wrong, missed and extra items as comparable strings."""
+    sc = score or {}
+    items = [*(sc.get("wrong") or []), *(sc.get("missed") or []), *(sc.get("extra") or [])]
+    return [x if isinstance(x, str) else json.dumps(x) for x in items]
+
+
+def _same_value(a: Any, b: Any) -> bool:
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return float(a) == float(b)
+    return " ".join(str(a).lower().split()).rstrip(".") == " ".join(str(b).lower().split()).rstrip(".")
+
+
+def _find(answer: Any, record: str, field: str) -> tuple[bool, Any]:
+    """The value the final answer holds for `record`.`field`, wherever the record sits in it."""
+    if isinstance(answer, dict):
+        rec = answer.get(record)
+        if isinstance(rec, dict) and field in rec:
+            return True, rec[field]
+        for v in answer.values():
+            hit = _find(v, record, field)
+            if hit[0]:
+                return hit
+    elif isinstance(answer, list):
+        for v in answer:
+            hit = _find(v, record, field)
+            if hit[0]:
+                return hit
+    return False, None
+
+
+def blame(r: dict[str, Any]) -> list[dict[str, str]]:
+    """For each wrong item, who made the error: the local model, subcortex's check, or Claude.
+
+    Without a local result it is Claude's own work. With a checked extraction (`fields`) each wrong
+    `record.field` is traced: the local value, its check status, and what Claude finally wrote. With
+    a local draft, items wrong in both the draft and the answer were inherited and missed by Claude.
+    Otherwise, if Claude used the local result unchanged, the local result is the likely source.
+    """
+    items = wrong_items(r.get("score"))
+    if not items:
+        return []
+    if r["arm"] == "cloud":
+        return [{"item": i, "who": "Claude", "why": "cloud-only run: Claude did all the work"} for i in items]
+    if r["arm"] == "hybrid-draft":
+        if not r.get("draft_score"):
+            return [{"item": i, "who": "Claude", "why": "there was no scored local draft"} for i in items]
+        in_draft = set(wrong_items(r.get("draft_score")))
+        return [{"item": i, "who": "local model, missed by Claude" if i in in_draft else "Claude",
+                 "why": "wrong in the local draft too; Claude kept it" if i in in_draft
+                 else "the local draft had this right; Claude changed it"} for i in items]
+    records: dict[str, dict[str, Any]] = {}
+    status: dict[tuple[str, str], str] = {}
+    for env in r.get("_ask_results") or []:
+        res = env["result"]
+        if env.get("output") == "fields" and isinstance(res.get("records"), dict):
+            records.update(res["records"])
+            for x in res.get("review") or []:
+                status[(x["record"], x["field"])] = x["status"]
+    fb = [x for x in r["_db"]["feedback"] if x["event"] != "skip"]
+    used_as_is = bool(fb) and fb[-1]["event"] == "accept"
+    out = []
+    for i in items:
+        rec, _, field = i.partition(".")
+        if records and rec in records and field in records[rec]:
+            local = records[rec][field]
+            st = status.get((rec, field), "verified")
+            found, final = _find(r.get("answer"), rec, field)
+            if found and not _same_value(local, final):
+                out.append({"item": i, "who": "Claude",
+                            "why": f"the local model said {local!r} ({st}); Claude changed it to {final!r}"})
+            elif st == "verified":
+                out.append({"item": i, "who": "subcortex check",
+                            "why": f"the local model said {local!r} and the check labelled it verified"})
+            else:
+                out.append({"item": i, "who": "local model, missed by Claude",
+                            "why": f"the local model said {local!r}; it was sent to Claude to {st == 'judge' and 'judge' or 'redo'} "
+                                   f"and Claude kept it"})
+        elif not r.get("_ask_results"):
+            out.append({"item": i, "who": "Claude", "why": "Claude did not delegate; its own work"})
+        elif used_as_is:
+            out.append({"item": i, "who": "local model (likely)",
+                        "why": "Claude used the local result unchanged; it holds no per-item record to confirm"})
+        else:
+            out.append({"item": i, "who": "unclear",
+                        "why": "Claude delegated and changed the result; this output cannot be traced per item"})
+    return out
+
+
+def blame_line(b: list[dict[str, str]]) -> str:
+    counts: dict[str, int] = {}
+    for x in b:
+        counts[x["who"]] = counts.get(x["who"], 0) + 1
+    head = ", ".join(f"{w} {n}" for w, n in counts.items())
+    detail = "; ".join(f"{x['item']}: {x['why']}" for x in b[:4])
+    return f"Who got it wrong: {head}. {detail}" + (" …" if len(b) > 4 else "") + "."
+
+
 # ------------------------------------------------------------------------------------------- verdicts
 
 
@@ -222,9 +347,10 @@ def baseline_for(r: dict[str, Any], runs: list[dict[str, Any]]) -> dict[str, Any
 def what_claude_did(f: dict[str, Any], r: dict[str, Any] | None = None) -> str:
     if r is not None and r["arm"] == "hybrid-draft":
         dq = (r.get("draft_score") or {}).get("quality")
+        fixed = sorted(set(wrong_items(r.get("draft_score"))) - set(wrong_items(r.get("score"))))
         return (f"The local model wrote a draft answer first ({f['local_calls']} call(s), {f['local_s']} s, draft "
                 f"quality {_q(dq)}); Claude then made {f['source_reads_total']} read/search call(s) of its own "
-                f"to check it.")
+                f"to check it" + (f" and fixed the draft's errors: {', '.join(fixed[:5])}." if fixed else "."))
     if not f["asks"]:
         skip = [x for x in f["feedback"] if x["event"] == "skip"]
         why = f' It said: "{skip[0]["note"] or skip[0]["reason_code"]}".' if skip else " It gave no reason."
@@ -269,6 +395,9 @@ def verdict(r: dict[str, Any], b: dict[str, Any] | None) -> tuple[str, list[str]
         lines.append(f"Quality: better, {_q(q)} vs {_q(qb)}.")
     else:
         lines.append(f"Quality: the same ({_q(q)}).")
+    bl = blame(r)
+    if bl:
+        lines.append(blame_line(bl))
     m, mb = f["money"], fb_["money"]
     cost_line = (f"Cost: ${m['total']:.4f} vs ${mb['total']:.4f} for cloud only"
                  f"{'' if b['_dir'] == r['_dir'] else ' (run ' + b['_dir'] + ')'} ({_pct(m['total'], mb['total'])})")
@@ -390,6 +519,8 @@ def render(runs: list[dict[str, Any]]) -> str:
         sc = r.get("score") or {}
         wrong = sc.get("wrong") or [*(sc.get("missed") or []), *(sc.get("extra") or [])]
         out.append(f"- **Quality:** {_q(r.get('quality'))}" + (f"; wrong: {', '.join(map(str, wrong[:8]))}" if wrong else ""))
+        for x in blame(r)[:8]:
+            out.append(f"  - {x['item']}: **{x['who']}**, {x['why']}")
         if r.get("egress_count") is not None:
             out.append(f"- **Sensitive values seen by the cloud:** {r['egress_count']}")
         trace = r["_cell"] / "trace.md"

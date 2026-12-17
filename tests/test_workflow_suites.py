@@ -199,3 +199,30 @@ class AnalyzeTests(unittest.TestCase):
         self.assertIn("(+100%)", text)
         self.assertIn("Model requests 8 vs 4", text)
         self.assertIn("ask(output=fields, 1 ref(s)) → Read", text)
+
+
+class BlameTests(unittest.TestCase):
+    """Each wrong item is put on the local model, the subcortex check, or Claude."""
+
+    def run_with(self, local, status, final, feedback=("accept", "used_as_is", None)):
+        from bench.workflows.analyze import blame
+        review = [] if status == "verified" else [{"record": "SA-008", "field": "law", "status": status}]
+        return blame({"arm": "hybrid-tool", "score": {"wrong": ["SA-008.law"]},
+                      "answer": {"contracts": {"SA-008": {"law": final}}},
+                      "_ask_results": [{"call_id": "k", "output": "fields",
+                                        "result": {"records": {"SA-008": {"law": local}}, "review": review}}],
+                      "_db": {"feedback": [dict(zip(("event", "reason_code", "note"), feedback))]}})[0]["who"]
+
+    def test_wrong_value_labelled_verified_is_the_checks_fault(self):
+        self.assertEqual(self.run_with("Oregon", "verified", "Oregon"), "subcortex check")
+
+    def test_flagged_value_kept_is_missed_by_claude(self):
+        self.assertEqual(self.run_with("Oregon", "judge", "Oregon"), "local model, missed by Claude")
+
+    def test_value_claude_changed_is_claudes(self):
+        self.assertEqual(self.run_with("the State of Oregon", "verified", "Oregon"), "Claude")
+
+    def test_draft_items(self):
+        from bench.workflows.analyze import blame
+        r = {"arm": "hybrid-draft", "score": {"wrong": ["A", "B"]}, "draft_score": {"wrong": ["A", "C"]}}
+        self.assertEqual([x["who"] for x in blame(r)], ["local model, missed by Claude", "Claude"])
