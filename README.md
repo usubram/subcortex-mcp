@@ -14,7 +14,7 @@ A portable, zero-dependency Model Context Protocol (MCP) server that enables fro
 ### Tools
 
 v2 replaces v0.1's four tools (`get_local_capabilities`, `run_local_llm`, `record_delegation_skip`,
-`get_local_llm_stats`); the old names are gone. `capabilities` and `ask` are marked
+`get_local_llm_stats`); the old names are gone. `capabilities`, `ask` and `feedback` are marked
 `anthropic/alwaysLoad`, so Claude Code loads them upfront instead of deferring them.
 
 1. **`capabilities`** — A compact (~800 bytes) envelope for deciding whether to delegate: host tier
@@ -120,21 +120,62 @@ delegation to happen. Whether that rule makes delegation pay off has not been me
 
 ### Recommended Agent Routing Rule (`CLAUDE.md`, `~/.gemini/config/GEMINI.md` or `AGENTS.md`)
 Connecting the MCP server makes the tools available, but cloud models stay in their own read/edit
-loop unless told when to delegate (see the Claude Code note above). A short rule like this one tells
-them when to delegate:
+loop unless told when to delegate (see the Claude Code note above). This rule tells them when, from
+the local model's measured accuracy rather than from input size:
 
 ```markdown
-## Local LLM Delegation (`subcortex` MCP)
-- Call `capabilities` once per session; delegate only when `delegation.enabled` and the task class is `eligible`.
-- Use `ask` with `refs` (not pasted contents) before reading unfamiliar files yourself:
-  - Scouting files >150 lines (`task_class: "scout"`, `output: "summary"` or `"outline"`)
-  - Log/build/test failure triage (`task_class: "log_triage"`)
-  - Reviews and audits (`output: "findings"`: only quote-checked citations come back)
-  - Structured extraction (`output: {"json_schema": ...}`)
-- On `status: "refused"` with `ctx_exceeded`, narrow refs to `path:start-end` or `path#Symbol` and retry once.
-- Keep edits, architecture and subtle multi-file debugging in the cloud.
-- After using a result, `feedback` it by `call_id`; record one `skip` per task you chose not to delegate.
+## Local model (subcortex)
+
+A local model runs on this machine through the `subcortex` MCP server. Its work costs no cloud
+tokens, does not count against your usage limits, and keeps the data on this machine.
+
+1. Call `capabilities` before you start a task. `measured` lists the local model's scored accuracy
+   per kind of work (extraction, inventory, classification, ...) on tasks with known answers.
+2. If the task is a kind measured at 0.9 or higher, give it to the local model with `ask`, whatever
+   the size of the input: pass the files as `refs` (paths or globs) and ask for a `json_schema`
+   output. Split many items into batches.
+3. If the task or the repository says the data is private or must not leave the machine, use `ask`
+   and do not read those files yourself.
+4. Check results in proportion to the measured accuracy: spot-check at 0.95 or higher; verify
+   against the sources below that. Do kinds measured below 0.7, and kinds not measured, yourself.
+5. After using a result, call `feedback` with its `call_id` (accept, or reject with a reason). If
+   you decide not to delegate, call `feedback` with event `skip` and the reason.
 ```
+
+The rule leans on `capabilities.measured`, the local model's scored accuracy per kind of work.
+Without it, an agent has no evidence that the local model is any good and does the work itself;
+in the workflow evals, Sonnet followed none of an earlier, size-based version of this rule (it
+ignored even "call `capabilities`") and Haiku declined because the inputs were "small".
+
+### Measured accuracy (`calibration.json`)
+`capabilities` shows two kinds of evidence:
+
+- `measured`: per kind of work (`extraction`, `inventory`, `classification`, `status_tracking`,
+  `code_location`, `log_triage`, `review_judgement`), the recommended model's mean and worst score
+  on tasks with known answers. It comes from `$XDG_DATA_HOME/subcortex/calibration.json`
+  (`SUBCORTEX_CALIBRATION_PATH`) and is shown only for the model, and build, that was measured.
+- `envelope`: per task class, this machine's own delegation success from `feedback`, against the
+  success rate delegation needs to break even. Empty until the agent has delegated.
+
+`evidence` says in words what is available, including "none yet". Write the calibration file
+from the workflow evals' `local` arm (free; nothing leaves the machine):
+
+```bash
+python3 -m bench.workflows run --arm local --endpoint local-5060
+python3 -m bench.workflows calibrate bench/results/*-wf      # newest run per case wins
+```
+
+Measured on qwen2.5-coder:7b (Q4_K_M, RTX 5060 Laptop 8 GB), one run per case:
+
+| kind | quality | worst | cases |
+|---|---|---|---|
+| inventory | 0.99 | 0.97 | API inventory, telemetry importers, env vars |
+| extraction | 0.97 | 0.91 | contract fields, PII inventory, meeting action items |
+| status_tracking | 0.97 | 0.93 | change progress, requirement traceability |
+| classification | 0.90 | 0.85 | feedback themes, ticket routing |
+| log_triage | 0.70 | 0.70 | incident root cause |
+| code_location | 0.67 | 0.67 | locate behaviour in an 11k-line codebase |
+| review_judgement | 0.51 | 0.44 | PR screening, spec drift, stale docs |
 
 ### Remote GPU Server (Streamable HTTP + Prometheus `/metrics`)
 Start the server on your GPU host:
@@ -396,6 +437,9 @@ python3 -m bench.workflows run --suite ops --arm cloud --arm hybrid-draft --clou
 python3 -m bench.workflows run --arm local --dry-run        # print the plan only
 python3 -m bench.workflows report bench/results/<run>
 ```
+
+`hybrid-tool` agents see the measured accuracy in `calibration.json` (`--calibration PATH`,
+default the data-dir file if present; `--no-calibration` for none); a copy is kept with the results.
 
 `tests/test_workflow_suites.py` checks every suite offline: fixtures build identically twice, each
 case scores its ideal answer 1.0 and an empty one lower, and every local pipeline runs end to end.

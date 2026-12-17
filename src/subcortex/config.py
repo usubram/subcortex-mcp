@@ -173,6 +173,8 @@ class SubcortexConfig:
     # Paths & Telemetry
     config_path: Path = field(default_factory=lambda: xdg_config_dir() / "config.toml")
     db_path: Path = field(default_factory=lambda: xdg_data_dir() / "telemetry.db")
+    # Measured local-model accuracy per kind of work (see subcortex.calibration).
+    calibration_path: Path = field(default_factory=lambda: xdg_data_dir() / "calibration.json")
     reference_model: str = "claude-sonnet-4-6"
     pricing_table: dict[str, ModelPricing] = field(
         default_factory=lambda: dict(DEFAULT_PRICING_TABLE)
@@ -414,6 +416,9 @@ def load_config(
     default_db = xdg_data_dir(env) / "telemetry.db"
     db_path_raw = pick("SUBCORTEX_DB_PATH", sec_telemetry, "db_path", str(default_db))
     db_path = Path(str(db_path_raw)).expanduser()
+    calibration_raw = pick("SUBCORTEX_CALIBRATION_PATH", sec_telemetry, "calibration_path",
+                           str(xdg_data_dir(env) / "calibration.json"))
+    calibration_path = Path(str(calibration_raw)).expanduser()
 
     reference_model = str(
         pick("SUBCORTEX_REFERENCE_MODEL", sec_telemetry, "reference_model", "claude-sonnet-4-6")
@@ -535,6 +540,7 @@ def load_config(
         context_utilization_limit=context_utilization_limit,
         config_path=resolved_config_path,
         db_path=db_path,
+        calibration_path=calibration_path,
         reference_model=reference_model,
         pricing_table=pricing_table,
         price_override=price_override,

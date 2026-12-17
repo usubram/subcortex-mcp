@@ -10,7 +10,14 @@ from pathlib import Path
 
 from bench import run as benchrun
 from bench.workflows import SUITES
-from bench.workflows.core import ARMS, NEEDS_CLOUD, report, run_cells
+from bench.workflows.core import ARMS, NEEDS_CLOUD, calibration_entries, report, run_cells
+
+if str(benchrun.SRC) not in sys.path:
+    sys.path.insert(0, str(benchrun.SRC))
+from subcortex import calibration  # noqa: E402
+from subcortex.config import xdg_data_dir  # noqa: E402
+
+DEFAULT_CALIBRATION = xdg_data_dir() / "calibration.json"
 
 
 def cmd_list(_: argparse.Namespace) -> int:
@@ -44,8 +51,32 @@ def cmd_run(args: argparse.Namespace) -> int:
     sel = {"suite": args.suite, "case": args.case, "arm": arms, "cloud": cloud, "endpoint": args.endpoint}
     if cloud == [] and not any(a in NEEDS_CLOUD for a in arms):
         sel["cloud"] = []
-    out = run_cells(SUITES, sel, m, args.repeat, dry_run=args.dry_run)
+    cal = None if args.no_calibration else (args.calibration or DEFAULT_CALIBRATION)
+    if cal is not None and not cal.exists():
+        if args.calibration:
+            sys.exit(f"{cal} not found")
+        cal = None
+    if "hybrid-tool" in arms:
+        print(f"hybrid-tool agents see measured accuracy from: {cal or 'nothing (no calibration file)'}")
+    if args.no_warmup:
+        m = {**m, "run": {**m["run"], "warm_cache": False}}
+    out = run_cells(SUITES, sel, m, args.repeat, dry_run=args.dry_run, calibration=cal)
     return 0 if out or args.dry_run else 1
+
+
+def cmd_calibrate(args: argparse.Namespace) -> int:
+    entries = calibration_entries(args.dirs)
+    if not entries:
+        sys.exit("no local-arm runs with scores in those directories")
+    print(f"{'model':<20}{'kind':<18}{'quality':>8}{'worst':>7}  cases")
+    for e in entries:
+        print(f"{e['model']:<20}{e['kind']:<18}{e['quality']:>8.2f}{e['worst']:>7.2f}  "
+              + ", ".join(f"{c.split('/')[1]} {q:.2f}" for c, q in e["cases"].items()))
+    if args.dry_run:
+        return 0
+    calibration.merge(args.out, entries)
+    print(f"\nwrote {len(entries)} entries to {args.out}")
+    return 0
 
 
 def main() -> int:
@@ -62,11 +93,22 @@ def main() -> int:
     r.add_argument("--endpoint", action="append", help="local endpoint name from the matrix (repeatable; default all)")
     r.add_argument("--repeat", type=int, default=1)
     r.add_argument("--dry-run", action="store_true", help="print the plan without running anything")
+    r.add_argument("--calibration", type=Path, default=None,
+                   help=f"calibration file shown to hybrid-tool agents (default {DEFAULT_CALIBRATION} if it exists)")
+    r.add_argument("--no-calibration", action="store_true", help="show hybrid-tool agents no measured accuracy")
+    r.add_argument("--no-warmup", action="store_true",
+                   help="skip the prompt-cache warm-up before each cloud run (costs then depend on run order)")
+    c = sub.add_parser("calibrate", help="write measured local-model accuracy per kind of work from local-arm runs")
+    c.add_argument("dirs", type=Path, nargs="+", help="results directories (later ones win per case)")
+    c.add_argument("--out", type=Path, default=DEFAULT_CALIBRATION)
+    c.add_argument("--dry-run", action="store_true", help="print the entries without writing them")
     rp = sub.add_parser("report", help="rebuild summary.md for a results directory")
     rp.add_argument("dir", type=Path)
     args = ap.parse_args()
     if args.cmd == "list":
         return cmd_list(args)
+    if args.cmd == "calibrate":
+        return cmd_calibrate(args)
     if args.cmd == "report":
         report(args.dir)
         return 0

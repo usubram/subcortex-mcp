@@ -324,6 +324,7 @@ class ModelInfo:
             "effective_context_source": self.effective_context_source,
             "family": self.family,
             "format": self.format,
+            "digest": self.digest,
             "size_mb": round(self.size_bytes / (1024 * 1024), 1)
             if self.size_bytes is not None
             else None,

@@ -135,7 +135,7 @@ class EndToEndMCPAndCLITests(unittest.TestCase):
         tools = responses[2]["result"]["tools"]
         self.assertEqual([t["name"] for t in tools], ["capabilities", "ask", "feedback", "stats"])
         self.assertEqual([t["name"] for t in tools if t.get("_meta", {}).get("anthropic/alwaysLoad")],
-                         ["capabilities", "ask"])
+                         ["capabilities", "ask", "feedback"])
         self.assertLess(len(init_res["instructions"]), 4096)
 
         res_uris = [r["uri"] for r in responses[3]["result"]["resources"]]

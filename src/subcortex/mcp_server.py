@@ -51,8 +51,10 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "name": "capabilities",
         "description": (
             "Whether to delegate, in a few hundred tokens: data policy and holdout arm, backend and resident "
-            "models with their real context windows, input/output limits, and per task class the measured "
-            "success lower bound against the success rate needed to break even."
+            "models with their real context windows, input/output limits; `measured`: the local model's "
+            "scored accuracy per kind of work (extraction, inventory, classification, ...) on tasks with "
+            "known answers; `envelope`: per task class, this machine's delegation success against the rate "
+            "needed to break even."
         ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         "_meta": _ALWAYS_LOAD,
@@ -120,6 +122,9 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "required": ["event", "reason_code"],
             "additionalProperties": False,
         },
+        # Loaded upfront too: a deferred schema made agents guess its fields (`call_id`, no
+        # `reason_code`) and fail, in the workflow evals.
+        "_meta": _ALWAYS_LOAD,
     },
     {
         "name": "stats",

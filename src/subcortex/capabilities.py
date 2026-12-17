@@ -1,8 +1,14 @@
 """The v2 `capabilities` envelope: what the cloud agent needs to decide whether to delegate.
 
 Compact by design (a few hundred tokens): host tier and data policy, reachable backend and its
-resident models with their real context windows, limits, output modes, and per task class the
-measured success lower bound against the success rate delegation needs to break even.
+resident models with their real context windows, limits, output modes, and two kinds of evidence:
+
+- `measured`: the recommended model's scored accuracy per kind of work, from evaluations against
+  known answers (subcortex.calibration). Available before the agent has ever delegated.
+- `envelope`: per task class, from this machine's own delegations and the agent's feedback, the
+  success lower bound against the success rate delegation needs to break even.
+
+When neither has anything for the model in use, `evidence` says so in words.
 """
 
 from __future__ import annotations
@@ -10,7 +16,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import TYPE_CHECKING, Any
 
-from subcortex import __version__, slicer
+from subcortex import __version__, calibration, slicer
 from subcortex.hardware import is_local_backend_url
 from subcortex.holdout import HOLDOUT
 from subcortex.ledger import build_ledger_report, wilson_lower_bound
@@ -101,6 +107,20 @@ def build_capabilities(service: SubcortexService) -> dict[str, Any]:
     ctx = rec.get("effective_context_length") if rec else None
     max_input = int(ctx * config.context_utilization_limit) - config.default_max_tokens if ctx else None
 
+    rec_name = backend.get("recommended_model")
+    measured = calibration.measured_for(calibration.load_entries(config.calibration_path), rec_name,
+                                        (rec or {}).get("digest"))
+    envelope = task_class_envelope(service)
+    if measured and envelope:
+        evidence = "measured accuracy per kind of work, and this machine's delegation history"
+    elif measured:
+        evidence = "measured accuracy per kind of work; no delegation history on this machine yet"
+    elif envelope:
+        evidence = f"no measured accuracy for {rec_name}; delegation history only"
+    else:
+        evidence = (f"none yet: no measured accuracy for {rec_name} and no delegation history. "
+                    "Quality is unknown, not low; check results until feedback builds a record.")
+
     slicer_info = inv["slicer"]
     ts_langs = sorted(k for k, v in slicer_info["languages"].items() if v == slicer.TREE_SITTER)
 
@@ -133,5 +153,7 @@ def build_capabilities(service: SubcortexService) -> dict[str, Any]:
         "ask_outputs": [*ASK_OUTPUT_MODES, "json_schema"],
         "slicer": {"tree_sitter": ts_langs, "ast": ["python"] if "python" not in ts_langs else []},
         "verify_profiles": [],  # the `edit` write path is not built yet
-        "envelope": task_class_envelope(service),
+        "evidence": evidence,
+        "measured": measured,
+        "envelope": envelope,
     }

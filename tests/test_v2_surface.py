@@ -48,6 +48,7 @@ class V2Base(unittest.TestCase):
             "SUBCORTEX_BACKEND_TYPE": "ollama",
             "SUBCORTEX_DB_PATH": str(self.tmp / "t.db"),
             "SUBCORTEX_ALLOWED_DIRS": str(self.tmp),
+            "SUBCORTEX_CALIBRATION_PATH": str(self.tmp / "calibration.json"),
             **self.extra_env,
             **env,
         })
@@ -246,7 +247,47 @@ class CapabilitiesTests(V2Base):
         self.assertTrue(caps["delegation"]["enabled"])
         self.assertIn("findings", caps["ask_outputs"])
         self.assertEqual(caps["envelope"], [])
+        self.assertEqual(caps["measured"], [])
+        self.assertTrue(caps["evidence"].startswith("none yet"))
         self.assertLess(len(json.dumps(caps, separators=(",", ":"))), 2400)
+
+    def _calibrate(self, model: str = "qwen2.5-coder:7b", digest: str | None = "abc", kinds=None) -> None:
+        from subcortex import calibration
+
+        kinds = kinds or {"extraction": (0.97, 0.91), "review_judgement": (0.51, 0.44)}
+        calibration.merge(self.tmp / "calibration.json", [
+            {"model": model, "model_digest": digest, "kind": k, "quality": q, "worst": w,
+             "cases": {f"s/{k}": q}, "measured_at": "2026-12-16"} for k, (q, w) in kinds.items()])
+
+    def test_measured_accuracy_from_calibration(self) -> None:
+        self._calibrate()
+        caps = self.service.capabilities()
+        self.assertEqual([m["kind"] for m in caps["measured"]], ["extraction", "review_judgement"])
+        ext = caps["measured"][0]
+        self.assertEqual((ext["quality"], ext["worst"], ext["cases"]), (0.97, 0.91, 1))
+        self.assertIn("fields", ext["what"])
+        self.assertTrue(caps["evidence"].startswith("measured accuracy"))
+        self.assertLess(len(json.dumps(caps, separators=(",", ":"))), 2400)
+
+    def test_calibration_for_another_model_or_build_is_not_shown(self) -> None:
+        self._calibrate(model="llama3.1:8b")
+        self.assertEqual(self.service.capabilities()["measured"], [])
+        self._calibrate(digest="ffff")  # same name, different weights (the mock's digest is abc123)
+        self.assertEqual(self.service.capabilities()["measured"], [])
+
+    def test_calibration_merge_replaces_same_model_and_kind(self) -> None:
+        from subcortex import calibration
+
+        self._calibrate(kinds={"extraction": (0.5, 0.5), "inventory": (0.9, 0.9)})
+        self._calibrate(kinds={"extraction": (0.97, 0.91)})
+        entries = calibration.load_entries(self.tmp / "calibration.json")
+        self.assertEqual(sorted((e["kind"], e["quality"]) for e in entries), [("extraction", 0.97), ("inventory", 0.9)])
+
+    def test_unreadable_calibration_means_no_evidence(self) -> None:
+        (self.tmp / "calibration.json").write_text("{not json", encoding="utf-8")
+        caps = self.service.capabilities()
+        self.assertEqual(caps["measured"], [])
+        self.assertTrue(caps["evidence"].startswith("none yet"))
 
     def test_tiny_reads_never_break_even(self) -> None:
         # Reading 10 lines saves less than the result costs to ingest: delegation cannot pay.

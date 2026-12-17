@@ -70,6 +70,67 @@ class WorkflowSuiteTests(unittest.TestCase):
                         self.assertGreater(svc.asks, 0)
                         case.score(answer, case.truth)  # must not raise on a weak answer
 
+    def test_every_case_has_a_known_kind(self):
+        from bench.workflows.core import KIND
+        from subcortex.calibration import KINDS
+
+        with tempfile.TemporaryDirectory() as d:
+            ids = {f"{n}/{c.id}" for n, s in SUITES.items() for c in s.materialize(Path(d) / n)}
+        self.assertEqual(ids, set(KIND))
+        self.assertTrue(set(KIND.values()) <= set(KINDS))
+
+    def test_calibration_entries_from_local_runs(self):
+        from bench.workflows.core import calibration_entries
+
+        def write(d: Path, rows):
+            d.mkdir()
+            (d / "meta.json").write_text(json.dumps({"endpoints": {"gpu": {"model_digest": "abc", "hardware": "h"}}}))
+            (d / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+        def row(case, q, arm="local"):
+            s, c = case.split("/")
+            return {"arm": arm, "suite": s, "case": c, "quality": q, "endpoint": "gpu", "local_model": "m"}
+
+        with tempfile.TemporaryDirectory() as t:
+            old, new = Path(t) / "20261201T000000Z-wf", Path(t) / "20261216T000000Z-wf"
+            write(old, [row("product/meeting-actions", 0.2), row("private_data/contract-fields", 0.8)])
+            write(new, [row("product/meeting-actions", 1.0), row("private_data/contract-fields", 0.9, arm="cloud")])
+            (e,) = calibration_entries([new, old])
+        self.assertEqual(e["kind"], "extraction")
+        # the newer run replaces meeting-actions; the cloud row is ignored, so contract-fields keeps 0.8
+        self.assertEqual(e["cases"], {"private_data/contract-fields": 0.8, "product/meeting-actions": 1.0})
+        self.assertEqual((e["quality"], e["worst"], e["model_digest"]), (0.9, 0.8, "abc"))
+        self.assertEqual(e["measured_at"], "2026-12-16")
+
+    def test_request_stats_and_trace(self):
+        from bench.workflows.core import request_stats, write_trace
+
+        def asst(mid, usage, *blocks):
+            return json.dumps({"type": "assistant", "message": {"id": mid, "usage": usage, "content": list(blocks)}})
+
+        stream = "\n".join([
+            json.dumps({"type": "system", "subtype": "init", "model": "m", "cwd": "/w", "tools": ["Read"],
+                        "mcp_servers": [{"name": "subcortex", "status": "connected"}]}),
+            asst("a", {"cache_read_input_tokens": 0, "cache_creation_input_tokens": 17000},
+                 {"type": "thinking", "thinking": "plan"}),
+            asst("a", {"cache_read_input_tokens": 0, "cache_creation_input_tokens": 17000},
+                 {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "x"}}),
+            json.dumps({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "y" * 50}]}}),
+            asst("b", {"cache_read_input_tokens": 17000, "cache_creation_input_tokens": 300},
+                 {"type": "text", "text": "done"}),
+            json.dumps({"type": "result", "subtype": "success", "num_turns": 2, "total_cost_usd": 0.01}),
+        ])
+        st = request_stats(stream)
+        self.assertEqual((st["n"], st["first_cache_read"], st["first_cache_write"]), (2, 0, 17000))
+        self.assertEqual((st["cache_read_total"], st["cache_write_total"]), (17000, 17300))
+        with tempfile.TemporaryDirectory() as d:
+            write_trace(stream, Path(d) / "t.md", "case", result_chars=10)
+            t = (Path(d) / "t.md").read_text()
+        self.assertEqual(t.count("## Request "), 2)
+        for want in ("> plan", "**tool call** `Read`", "50 chars", "... [cut]", "subcortex=connected", "## Result"):
+            self.assertIn(want, t)
+
     def test_sensitive_values_are_in_the_fixture(self):
         suite = SUITES["private_data"]
         with tempfile.TemporaryDirectory() as d:
