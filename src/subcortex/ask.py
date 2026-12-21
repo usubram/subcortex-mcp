@@ -19,7 +19,7 @@ from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from subcortex import extraction, slicer
+from subcortex import classify, extraction, slicer
 from subcortex.capabilities import INSTRUCTION_MAX_CHARS
 from subcortex.files import _assert_in_sandbox, _resolve_base_dir, load_files_from_specs
 from subcortex.hardware import is_local_backend_url
@@ -54,6 +54,8 @@ def _normalize_output(output: Any) -> tuple[str, dict[str, Any] | None]:
         return mode, None
     if isinstance(output, dict) and "fields" in output:
         return "fields", output
+    if isinstance(output, dict) and "classify" in output:
+        return "classify", output
     if isinstance(output, dict):
         schema = output.get("json_schema", output)
         if not isinstance(schema, dict) or not schema:
@@ -119,6 +121,9 @@ def run_ask(
     max_output_tokens: Any = None,
     task_class: Any = None,
     model: Any = None,
+    write_to: Any = None,
+    write_key: Any = None,
+    write_shape: Any = None,
 ) -> dict[str, Any]:
     if not isinstance(instruction, str) or not instruction.strip():
         raise _invalid("`instruction` must be a non-empty string.")
@@ -130,6 +135,23 @@ def run_ask(
         )
     mode, schema = _normalize_output(output)
     spec = extraction.parse_spec(schema) if mode == "fields" else None
+    cspec = classify.parse_spec(schema) if mode == "classify" else None
+    if write_to is not None:
+        if not isinstance(write_to, str) or not write_to.strip():
+            raise _invalid("`write_to` must be the path of the file to write the result to.")
+        if mode not in ("fields", "classify"):
+            raise _invalid("`write_to` writes only checked results: use output `classify` (labels by id) or "
+                           "`fields` (values per record; with `write_shape: \"found\"`, which fields each record "
+                           "has, e.g. which kinds of personal data a document contains).")
+    if write_key is not None and (not isinstance(write_key, str) or not write_key.strip()):
+        raise _invalid("`write_key` must be the name of the answer's top-level key.")
+    if write_shape not in (None, "values", "found"):
+        raise _invalid("`write_shape` is \"values\" or \"found\".")
+    if (write_key or write_shape) and not write_to:
+        raise _invalid("`write_key` and `write_shape` go with `write_to`.")
+    if write_shape and mode != "fields":
+        raise _invalid("`write_shape` applies to output `fields` only.")
+    write = {"path": write_to, "key": write_key.strip() if write_key else None, "shape": write_shape or "values"}
     if max_output_tokens is not None:
         try:
             max_output_tokens = int(max_output_tokens)
@@ -164,16 +186,71 @@ def run_ask(
          "schema": schema, "max_output_tokens": max_output_tokens, "model": model},
         loaded.chunks,
     )
+    items: list[tuple[str, str]] = []
+    if cspec is not None:
+        roots = config.effective_allowed_dirs()
+        ipath = Path(cspec.items).expanduser()
+        ipath = _assert_in_sandbox(ipath if ipath.is_absolute() else _resolve_base_dir(roots) / ipath, roots,
+                                   cspec.items)
+        try:
+            items = classify.read_items(ipath)
+        except OSError as exc:
+            raise SubcortexError(f"Could not read '{cspec.items}': {exc}", error_type="file_read_error") from exc
+        if not items:
+            return _refused(key, "no_items", f"No items found in '{cspec.items}': it must be a CSV with a header row "
+                                             "and the id in the first column, or lines like `ID: text`.")
+        lpath = None
+        if cspec.labels_file:
+            lpath = Path(cspec.labels_file).expanduser()
+            lpath = _assert_in_sandbox(lpath if lpath.is_absolute() else _resolve_base_dir(roots) / lpath, roots,
+                                       cspec.labels_file)
+            try:
+                defined = classify.labels_from_text(lpath.read_text(encoding="utf-8", errors="replace"))
+            except OSError as exc:
+                raise SubcortexError(f"Could not read '{cspec.labels_file}': {exc}",
+                                     error_type="file_read_error") from exc
+            if not defined:
+                return _refused(key, "no_labels", f"No labels found in '{cspec.labels_file}': it must define each "
+                                                  "label as a bullet (- `label`: definition) or a heading whose "
+                                                  "first word is an id (## RB-01 Title). Else pass "
+                                                  "{label: definition}.")
+            classify.check_labels(list(defined))
+            cspec.labels, cspec.descriptions = list(defined), {k: v for k, v in defined.items() if v}
+        key = call_key({"key": key, "items": items, "labels": cspec.labels, "defs": cspec.descriptions}, [])
     if config.ask_cache_ttl_seconds > 0:
         cached = service.telemetry.get_cached_ask(key, max_age_seconds=config.ask_cache_ttl_seconds)
         if cached is not None:
-            return {**cached, "cached": True}
+            return _written({**cached, "cached": True}, write if write_to else None, config)
+
+    if cspec is not None:
+        context = [s for s in specs if not (isinstance(s, str) and (
+            _same_file(s, ipath, config) or (lpath is not None and _same_file(s, lpath, config))))]
+        try:
+            run = classify.run(service, cspec, items, context, instruction, key, task_class, model)
+        except ContextOverflowError as exc:
+            return _overflow(key, exc)
+        except BackendError as exc:
+            return {"call_id": key, "status": "failed", "error": {"type": exc.error_type, "message": str(exc)[:500]}}
+        raws = run["raws"]
+        envelope = {
+            "call_id": key, "status": "ok", "output": "classify", "result": run["result"], "checks": run["checks"],
+            "model": raws[0].get("model") if raws else None,
+            "tokens": {"local_in": sum((r.get("usage") or {}).get("prompt_tokens") or 0 for r in raws),
+                       "local_out": sum((r.get("usage") or {}).get("completion_tokens") or 0 for r in raws),
+                       "returned": len(json.dumps(run["result"], ensure_ascii=False).encode("utf-8"))},
+            "latency_s": round(sum(((r.get("performance") or {}).get("total_latency_ms") or 0.0) for r in raws)
+                               / 1000.0, 2),
+            "local_calls": len(raws),
+        }
+        if config.ask_cache_ttl_seconds > 0:
+            service.telemetry.put_cached_ask(key, envelope)
+        return _written(envelope, write if write_to else None, config)
 
     if spec is not None:
         envelope = _run_fields(service, spec, key, instruction, specs, loaded, max_output_tokens, task_class, model)
         if envelope["status"] == "ok" and config.ask_cache_ttl_seconds > 0:
             service.telemetry.put_cached_ask(key, envelope)
-        return envelope
+        return _written(envelope, write if write_to else None, config)
 
     output_format: str | dict[str, Any] | None = {
         "answer": None, "summary": SUMMARY_FORMAT, "findings": "findings", "json_schema": schema,
@@ -205,7 +282,62 @@ def run_ask(
     q = envelope.get("quality") or {}
     if envelope["status"] == "ok" and not q.get("degenerate_reason") and config.ask_cache_ttl_seconds > 0:
         service.telemetry.put_cached_ask(key, envelope)
-    return envelope
+    return _written(envelope, write if write_to else None, config)
+
+
+def _same_file(spec: str, path: Path, config: Any) -> bool:
+    p = Path(spec).expanduser()
+    if not p.is_absolute():
+        p = _resolve_base_dir(config.effective_allowed_dirs()) / p
+    return os.path.realpath(p) == str(path)
+
+
+def _written(envelope: dict[str, Any], write: dict[str, Any] | None, config: Any) -> dict[str, Any]:
+    """With `write_to`, write the result into that file (the task's deliverable, inside the allowed
+    directories) and return a receipt, so the cloud neither reads nor retypes it.
+
+    The file holds {key: data}: for `classify` the labels by id (key default "labels"); for `fields`
+    the values by record (shape "values") or the names of the fields that have a value (shape
+    "found"), key default "records". Unchecked outputs are never written."""
+    if not write or envelope.get("status") != "ok" or not isinstance(envelope.get("result"), dict):
+        return envelope
+    result, mode, key = envelope["result"], envelope.get("output"), write.get("key")
+    if mode == "classify":
+        body_obj: Any = {key or "labels": result.get("labels", {})}
+    elif mode == "fields" and "records" in result:
+        recs = result["records"]
+        data = ({r: [f for f, v in fields.items() if v is not None] for r, fields in recs.items()}
+                if write.get("shape") == "found" else recs)
+        body_obj = {key or "records": data}
+    else:
+        body_obj = {key: result} if key else result
+    roots = config.effective_allowed_dirs()
+    base = _resolve_base_dir(roots)
+    target = Path(str(write["path"]).strip()).expanduser()
+    real = _assert_in_sandbox(target if target.is_absolute() else base / target, roots, write["path"])
+    real.parent.mkdir(parents=True, exist_ok=True)
+    body = json.dumps(body_obj, indent=1, ensure_ascii=False) + "\n"
+    real.write_text(body, encoding="utf-8")
+    shown = os.path.relpath(real, base) if real.is_relative_to(base) else str(real)
+    if mode == "classify":
+        receipt = {"written_to": shown, **envelope.get("checks", {})}
+        if not receipt.get("missing"):
+            receipt["verdict"] = f"Every item has a label. {shown} is complete."
+    elif mode == "fields" and "records" in result:
+        rc = extraction.receipt(result)
+        receipt = {"written_to": shown, "checks": rc["checks"], "to_judge": rc["to_judge"], "failed": rc["failed"]}
+        if not rc["to_judge"] and not rc["failed"]:
+            c = rc["checks"]
+            how = (f" ({c['confirmed_by_second_reading']} true/false by a second reading of their quote)"
+                   if c.get("confirmed_by_second_reading") else "")
+            receipt["verdict"] = (f"All {c['fields']} fields check out against the files{how}. "
+                                  f"{shown} is complete: nothing to check.")
+    else:
+        receipt = {"written_to": shown, "bytes": len(body.encode("utf-8"))}
+    out = {k: v for k, v in envelope.items() if k != "checks"}
+    return {**out, "result": receipt,
+            "tokens": {**(envelope.get("tokens") or {}),
+                       "returned": len(json.dumps(receipt, ensure_ascii=False).encode("utf-8"))}}
 
 
 FIELD_OUTPUT_TOKENS = 45  # per field: value, quote and JSON punctuation
@@ -272,6 +404,7 @@ def _run_fields(service: SubcortexService, spec: extraction.Spec, key: str, inst
         env["output"] = "fields"
         return env
 
+    extraction.fill_from_files(report, loaded.chunks, spec)
     failed = [o for o in report.outcomes if o.status == extraction.FAILED]
     if failed:
         by_path = {c.display_path: c.resolved_path for c in loaded.chunks}
@@ -286,6 +419,17 @@ def _run_fields(service: SubcortexService, spec: extraction.Spec, key: str, inst
             extraction.merge_retry(report, extraction.verify(raw2.get("response") or "", sub_loaded, sub))
         except (ContextOverflowError, BackendError):
             pass  # keep the first answer; its failed fields stay failed and are reported
+
+    idxs = extraction.rereadable(report, spec, report.texts)
+    if idxs:
+        prompt, schema = extraction.reread_prompt(report, spec, idxs)
+        try:
+            raw3 = service.delegate(instruction=prompt, file_paths=None, output_format=schema, task_tag=task_class,
+                                    model=model, max_tokens=30 + 8 * len(idxs), call_key=key + ":reread")
+            raws.append(raw3)
+            extraction.apply_reread(report, idxs, raw3.get("response") or "")
+        except (ContextOverflowError, BackendError):
+            pass  # the fields stay to judge
 
     result = extraction.cloud_result(report)
     if report.unknown_files:

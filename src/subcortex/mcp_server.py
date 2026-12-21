@@ -12,7 +12,7 @@ import urllib.parse
 import uuid
 from typing import Any, TextIO
 
-from subcortex import __version__
+from subcortex import __version__, calibration
 from subcortex.dashboard import handle_dashboard_get
 from subcortex.metrics import StandaloneMetricsServer, render_prometheus_metrics
 from subcortex.models import SubcortexError
@@ -24,25 +24,36 @@ SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 
 SERVER_INSTRUCTIONS = (
-    "subcortex runs a local model over files it reads from disk, so file contents never enter your "
-    "context, and checks what the model says before you see it.\n"
-    "- Call `capabilities` once per session. Delegate only when `delegation.enabled` is true and, for the "
-    "task class, `eligible` is true (classes with little history are `exploring` and allowed).\n"
-    "- Use `ask` for read-only work over files you have not read yet: scouting before an edit, log or test "
-    "triage, review of a diff or file, structured extraction. Pass files as `refs` (`path`, `path:120-180` or "
-    "`path#Symbol`); do not paste file contents into the instruction.\n"
-    "- Pick `output`: `findings` for reviews and audits (every finding's quote is checked against its cited "
-    "lines and unverifiable ones are dropped), `summary`, `answer`, `outline` (symbols and line ranges, no "
-    "model call, use it to choose slices), or {\"json_schema\": ...} for extraction.\n"
-    "- Set a small `max_output_tokens` and a short `task_class`.\n"
-    "- `status: \"refused\"` is immediate and typed. For `ctx_exceeded`, narrow refs to slices or symbols and "
-    "retry once; for `holdout` or `policy`, do the work yourself.\n"
-    "- Keep in the cloud: edits, work that needs reasoning across many files, anything you already have in "
-    "context.\n"
-    "- After using a result, call `feedback` with its `call_id`: accept, or reject/escalate with a reason "
-    "code. When you decide not to delegate a task you considered, call `feedback` with event `skip`, once.\n"
-    "- `stats` reports measured savings and success with confidence bounds."
+    "subcortex runs a local model over files it reads from disk and checks its answers; the files stay out "
+    "of your context.\n"
+    "- Pass files as `refs` (paths or globs) without reading them first.\n"
+    "- Labelling items: output {\"classify\": {\"items\": \"<file>\", \"labels\": \"<the file that defines "
+    "them>\" or {label: definition}}}.\n"
+    "- Extraction: output {\"fields\": {name: type or {type, after, description}}, \"per\": \"file\"}. Ask for "
+    "values, never whether something is present or a list of kinds: null means absent. For which kinds of data "
+    "each file holds, ask one field per kind and write them with `write_shape` \"found\".\n"
+    "- When the result is your answer file, pass `write_to` (its path) and `write_key` (its top-level key); for "
+    "fields, `write_shape` \"values\" or \"found\" (per record, the fields that have a value). You get a "
+    "receipt: when its `verdict` says complete, you are done; do not open or re-check the file. Else decide "
+    "only what it lists under `to_judge` or `failed`.\n"
+    "- `refused`: for `ctx_exceeded` narrow the refs; for `holdout` or `policy` do the work yourself. If you "
+    "reject a result, call `feedback` with its call_id."
 )
+
+
+def server_instructions(config: Any) -> str:
+    """The instructions plus the local model's measured accuracy, so no `capabilities` call is needed."""
+    model = getattr(config, "default_model", "") or ""
+    rows = calibration.measured_for(calibration.load_entries(getattr(config, "calibration_path", None)), model)
+    if not rows:
+        return SERVER_INSTRUCTIONS + (
+            f"\n- No measured accuracy for {model or 'the local model'} yet: check its results, or see "
+            "`capabilities` for this machine's delegation history.")
+    scores = ", ".join(f"{r['kind']} {r['quality']:.2f}" for r in rows)
+    return SERVER_INSTRUCTIONS + (
+        f"\n- Measured accuracy of {model} on tasks with known answers: {scores}. Delegate kinds at 0.9 or "
+        "higher; do kinds below 0.7, and kinds not listed, yourself.")
+
 
 _ALWAYS_LOAD = {"anthropic/alwaysLoad": True}
 
@@ -57,42 +68,25 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "needed to break even."
         ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-        "_meta": _ALWAYS_LOAD,
     },
     {
         "name": "ask",
         "description": (
-            "Read-only query by a local model over files subcortex reads from disk. Returns a bounded, "
-            "schema-valid result; with output `findings`, only citations whose quotes check out against the "
-            "cited lines; with output `fields`, extracted values each checked against the text it was taken "
-            "from (failed fields re-asked once), with the quote of every field left to judge. Refuses "
-            "(status `refused`, typed code) instead of truncating."
+            "Read-only work by a local model over files subcortex reads from disk; results are checked before "
+            "you get them. Refuses (typed `status: refused`) instead of truncating."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "refs": {
-                    "type": "array",
-                    "minItems": 1,
-                    "items": {"type": "string"},
-                    "description": "Files to read: `path`, `path:start-end`, `path#Symbol` or a glob.",
-                },
-                "instruction": {
-                    "type": "string",
-                    "maxLength": 1000,
-                    "description": "What to find or answer. Context belongs in refs, not here.",
-                },
+                "refs": {"type": "array", "minItems": 1, "items": {"type": "string"},
+                         "description": "Files: `path`, `path:start-end`, `path#Symbol` or a glob."},
+                "instruction": {"type": "string", "maxLength": 1000, "description": "What to find or answer."},
                 "output": {
                     "description": (
-                        "`answer` (default), `summary`, `findings` (each {file, line_start, line_end, quote, "
-                        "claim, confidence}, quote-checked), `outline` (symbols with line ranges; no model "
-                        "call), {\"json_schema\": {...}}, or checked extraction {\"fields\": {name: type | "
-                        "{type: text|integer|number|boolean|date, verbatim: bool, after: \"anchor phrase\"}}, "
-                        "\"per\": \"file\" (one record per file, keyed by file name) | \"item\"}. `after` "
-                        "means the value is exactly the text following that phrase; `verbatim` means copied "
-                        "as written. Only anchored (`after`) text, numbers and dates can come back "
-                        "`verified`; other text and booleans come back to `judge`, with their quotes. Result: "
-                        "records, checks {verified, judge, failed}, and review (quotes of fields not verified)."
+                        "`answer` (default), `summary`, `findings` (quote-checked), `outline` (no model call), "
+                        "{\"fields\": {name: type | {type: text|integer|number|boolean|date, after, description}}, "
+                        "\"per\": \"file\"|\"item\"} (checked extraction), {\"classify\": {\"items\": file, "
+                        "\"labels\": file | {label: definition} | [label]}}, or {\"json_schema\": {...}}."
                     ),
                     "oneOf": [
                         {"type": "string", "enum": ["answer", "summary", "findings", "outline"]},
@@ -101,10 +95,22 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                         {"type": "object", "properties": {"fields": {"type": "object"},
                                                           "per": {"type": "string", "enum": ["file", "item"]}},
                          "required": ["fields"]},
+                        {"type": "object", "properties": {"classify": {
+                            "type": "object",
+                            "properties": {"items": {"type": "string"},
+                                           "labels": {"type": ["string", "array", "object"]}},
+                            "required": ["items", "labels"]}},
+                         "required": ["classify"]},
                     ],
                 },
-                "max_output_tokens": {"type": "integer", "minimum": 1, "description": "Output budget; keep it small."},
-                "task_class": {"type": "string", "description": "Short class label, e.g. `log_triage`, `code_review`."},
+                "write_to": {"type": "string", "description": (
+                    "Your answer file: the checked result (`classify` or `fields`) is written there and you get "
+                    "only a receipt.")},
+                "write_key": {"type": "string", "description": "The answer's top-level key, e.g. `routes`."},
+                "write_shape": {"type": "string", "enum": ["values", "found"], "description": (
+                    "`fields` only: each record's values, or the fields `found` with a value.")},
+                "max_output_tokens": {"type": "integer", "minimum": 1},
+                "task_class": {"type": "string", "description": "Short label, e.g. `log_triage`."},
                 "model": {"type": "string", "description": "Local model; default is the recommended one."},
             },
             "required": ["refs", "instruction"],
@@ -115,10 +121,10 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "feedback",
         "description": (
-            "Judge ask results by call_id (accept, reject, escalate) or record a task you chose not to "
-            "delegate (skip). Reasons — accept: used_as_is, used_with_edits; reject/escalate: bad_citation, "
-            "wrong_change, incomplete, verify_gap, too_slow; skip: no_verify_profile, ctx_exceeded, "
-            "latency_budget, ineligible_class, small_edit, needs_cross_file_reasoning, already_in_context, policy."
+            "Judge ask results by `call_ids`: accept (used_as_is, used_with_edits), reject or escalate "
+            "(bad_citation, wrong_change, incomplete, verify_gap, too_slow); or skip a task you kept "
+            "(no_verify_profile, ctx_exceeded, latency_budget, ineligible_class, small_edit, "
+            "needs_cross_file_reasoning, already_in_context, policy)."
         ),
         "inputSchema": {
             "type": "object",
@@ -258,15 +264,16 @@ class MCPProtocolHandler:
             )
             result = {
                 "protocolVersion": negotiated,
+                # No `resources`: advertising them makes clients add resource tools to every prompt,
+                # and `stats` already serves the same data. resources/* still answer if asked.
                 "capabilities": {
                     "tools": {"listChanged": False},
-                    "resources": {"subscribe": False, "listChanged": False},
                 },
                 "serverInfo": {
                     "name": "subcortex",
                     "version": __version__,
                 },
-                "instructions": SERVER_INSTRUCTIONS,
+                "instructions": server_instructions(self.service.config),
             }
             return (_jsonrpc_result(req_id, result) if not is_notification else None), True
 
@@ -381,6 +388,9 @@ class MCPProtocolHandler:
                     max_output_tokens=arguments.get("max_output_tokens"),
                     task_class=arguments.get("task_class"),
                     model=arguments.get("model"),
+                    write_to=arguments.get("write_to"),
+                    write_key=arguments.get("write_key"),
+                    write_shape=arguments.get("write_shape"),
                 )
                 meta = {k: payload.get(k) for k in ("status", "output", "model")}
                 if payload.get("refusal"):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from pathlib import Path
 
 from subcortex import extraction as ex
 from subcortex.models import SubcortexError
@@ -49,7 +50,7 @@ GOOD = {
 class CheckFieldTests(unittest.TestCase):
     def setUp(self):
         self.spec = {f.name: f for f in ex.parse_spec(SPEC).fields}
-        self.text = " ".join(CONTRACT.split())
+        self.text = ex._norm_lines(CONTRACT.splitlines())
 
     def check(self, name, value, quote):
         return ex.check_field(self.spec[name], value, quote, self.text)
@@ -57,7 +58,7 @@ class CheckFieldTests(unittest.TestCase):
     def test_good_values_verify_and_booleans_are_left_to_judge(self):
         for name, c in GOOD.items():
             with self.subTest(name):
-                want = ex.JUDGE if name in ("auto_renew", "client_name") else ex.VERIFIED
+                want = ex.JUDGE if name == "auto_renew" else ex.VERIFIED  # client_name: "Label: value"
                 self.assertEqual(self.check(name, c["value"], c["quote"])[0], want)
 
     def test_partial_span_after_anchor_fails_with_the_text_the_file_has(self):
@@ -66,6 +67,18 @@ class CheckFieldTests(unittest.TestCase):
         self.assertIn('"the State of Oregon"', why)
         # a quote cut down to the wrong value does not help: the anchor is found in the file
         self.assertEqual(self.check("governing_law", "Oregon", "Oregon")[0], ex.FAILED)
+
+    def test_a_label_in_the_quote_verifies_only_the_complete_text_after_it(self):
+        spec = ex.parse_spec({"fields": {"name": "text"}}).fields[0]
+        quote = "Client representative: Pavel Novak"
+        self.assertEqual(ex.check_field(spec, "Pavel Novak", quote, self.text)[0], ex.VERIFIED)
+        self.assertEqual(ex.check_field(spec, "Pavel", quote, self.text)[0], ex.JUDGE)
+        self.assertEqual(ex.inferred_label("Pavel Novak", "## 1. Parties Client representative: Pavel Novak"),
+                         "Parties Client representative:")
+        self.assertIsNone(ex.inferred_label("Oregon", "governed by the laws of the State of Oregon."))
+        # a quote of the bare value: the label comes from the value's line in the file
+        self.assertEqual(ex.check_field(spec, "Pavel Novak", "Pavel Novak", self.text)[0], ex.VERIFIED)
+        self.assertEqual(ex.check_field(spec, "Oregon", "Oregon", self.text)[0], ex.JUDGE)
 
     def test_text_without_an_anchor_is_never_verified(self):
         # "Oregon" is copied exactly from the quote and still incomplete
@@ -93,6 +106,13 @@ class CheckFieldTests(unittest.TestCase):
         self.assertEqual(self.check("notice_days", 90, "ninety days' written notice")[0], ex.VERIFIED)
         self.assertEqual(self.check("effective_date", "2026-09-05", "commences on 9 May 2026")[0], ex.FAILED)
         self.assertEqual(self.check("term_months", None, "")[0], ex.JUDGE)  # reported absent
+
+    def test_absence_of_an_anchored_field_is_checked(self):
+        status, why = self.check("governing_law", None, "")
+        self.assertEqual(status, ex.FAILED)  # the anchor is in the file, so the value is too
+        self.assertIn("the State of Oregon", why)
+        f = ex.parse_spec({"fields": {"iban": {"type": "text", "after": "client's account"}}}).fields[0]
+        self.assertEqual(ex.check_field(f, None, "", self.text), (ex.VERIFIED, "no \"client's account\" in the file"))
 
     def test_parsers(self):
         self.assertEqual(ex.numbers_in("EUR 1,250.00 for twenty-four months or a dozen"), [1250.0, 24.0, 12.0])
@@ -135,36 +155,99 @@ class FieldsAskTests(V2Base):
         self.assertEqual(res["status"], "ok")
         self.assertEqual(res["local_calls"], 1)
         self.assertEqual(res["result"]["records"]["SA-008"]["governing_law"], "the State of Oregon")
-        self.assertEqual(res["result"]["checks"], {"fields": 7, "verified": 5, "judge": 2, "failed": 0,
+        self.assertEqual(res["result"]["checks"], {"fields": 7, "verified": 6, "judge": 1, "failed": 0,
+                                                   "verified_absent": 0, "filled_from_file": 0,
+                                                   "confirmed_by_second_reading": 0,
                                                    "retried": 0, "fixed_by_retry": 0})
-        self.assertEqual([r["field"] for r in res["result"]["review"]], ["client_name", "auto_renew"])
+        self.assertEqual([r["field"] for r in res["result"]["review"]], ["auto_renew"])  # quote not about renewal
         self.assertIn("Copied", self.prompt().replace("copied", "Copied"))  # field rules reach the model
+
+    def test_a_true_false_field_is_read_again_from_its_quote_alone(self):
+        (self.tmp / "SA-008.md").write_text(CONTRACT.replace(
+            "continues for two years.", "continues for two years. It does not renew automatically."), encoding="utf-8")
+        renew = {**GOOD, "auto_renew": cell(False, "It does not renew automatically.")}
+        for second, status in ((False, "verified"), (True, "judge")):
+            with self.subTest(second=second):
+                self.model_calls = 0
+                self.replies = [json.dumps({"records": [{"file": "SA-008.md", "fields": renew}]}),
+                                json.dumps({"answers": {"q0": second}})]
+                res = self.ask(refs=[str(self.tmp / "SA-008.md")], instruction=f"terms {second}", output=SPEC)
+                self.assertEqual(res["local_calls"], 2)
+                reread = self.prompt()
+                self.assertIn("auto renew", reread)
+                question = reread.split("q0:")[1].split("Return JSON")[0].lower()
+                self.assertNotIn("false", question)  # the first answer is not shown
+                checks = res["result"]["checks"]
+                self.assertEqual((checks["verified"], checks["confirmed_by_second_reading"]),
+                                 (7, 1) if status == "verified" else (6, 0))
+                if status == "judge":
+                    self.assertIn("second reading", res["result"]["review"][0]["why"])
 
     def test_check_counts_are_recorded_in_telemetry(self):
         self.run_ask(GOOD)
         row = self.service.telemetry._conn.execute(
             "SELECT checks_json FROM delegation_calls ORDER BY id LIMIT 1").fetchone()
-        self.assertEqual(json.loads(row[0])["verified"], 5)
+        self.assertEqual(json.loads(row[0])["verified"], 6)
 
     def test_failed_field_is_re_asked_once_and_fixed(self):
-        wrong = {**GOOD, "governing_law": cell("Oregon", "governed by the laws of the State of Oregon.")}
-        fixed = {"governing_law": cell("the State of Oregon", "the laws of the State of Oregon.")}
+        wrong = {**GOOD, "effective_date": cell("2026-09-05", "commences on 9 May 2026")}
+        fixed = {"effective_date": cell("2026-05-09", "commences on 9 May 2026")}
         res = self.run_ask(wrong, fixed)
         self.assertEqual(res["local_calls"], 2)
         retry_prompt = self.prompt()
-        self.assertIn("the complete text after", retry_prompt)
-        self.assertIn("governing_law", retry_prompt)
+        self.assertIn("the quote gives", retry_prompt)
+        self.assertIn("effective_date", retry_prompt)
         self.assertNotIn("client_name", retry_prompt.split("## Output Format")[-1])  # only failed fields
         checks = res["result"]["checks"]
         self.assertEqual((checks["failed"], checks["retried"], checks["fixed_by_retry"]), (0, 1, 1))
-        self.assertEqual(res["result"]["records"]["SA-008"]["governing_law"], "the State of Oregon")
+        self.assertEqual(res["result"]["records"]["SA-008"]["effective_date"], "2026-05-09")
 
     def test_field_still_wrong_after_retry_is_reported_failed_with_its_quote(self):
-        wrong = {**GOOD, "governing_law": cell("Oregon", "governed by the laws of the State of Oregon.")}
-        res = self.run_ask(wrong, {"governing_law": cell("Oregon", "Oregon")})
+        wrong = {**GOOD, "effective_date": cell("2026-09-05", "commences on 9 May 2026")}
+        res = self.run_ask(wrong, {"effective_date": cell("2026-09-05", "commences on 9 May 2026")})
         (item,) = [r for r in res["result"]["review"] if r["status"] == ex.FAILED]
-        self.assertEqual((item["field"], item["value"]), ("governing_law", "Oregon"))
+        self.assertEqual((item["field"], item["value"]), ("effective_date", "2026-09-05"))
         self.assertEqual(res["result"]["checks"]["failed"], 1)
+
+    def test_wrong_or_missing_anchored_text_is_taken_from_the_file_without_a_retry(self):
+        wrong = {**GOOD, "governing_law": cell("Oregon", "governed by the laws of the State of Oregon.")}
+        res = self.run_ask(wrong)
+        self.assertEqual(res["local_calls"], 1)
+        self.assertEqual(res["result"]["records"]["SA-008"]["governing_law"], "the State of Oregon")
+        self.assertEqual((res["result"]["checks"]["filled_from_file"], res["result"]["checks"]["failed"]), (1, 0))
+        res = self.run_ask({**GOOD, "governing_law": cell(None, "")})  # "not in the file", but it is
+        self.assertEqual(res["result"]["records"]["SA-008"]["governing_law"], "the State of Oregon")
+
+    def test_a_label_learned_from_other_files_catches_a_missed_value_and_confirms_an_absence(self):
+        names = {"01": "Pavel Novak", "02": "Amara Okafor", "03": "Lars Ruiz", "04": "Nora Haddad"}
+        for n, name in names.items():
+            (self.tmp / f"C-{n}.md").write_text(CONTRACT.replace("Pavel Novak", name), encoding="utf-8")
+        (self.tmp / "C-05.md").write_text(CONTRACT.replace("Client representative: Pavel Novak\n", ""),
+                                          encoding="utf-8")
+        recs = [{"file": f"C-{n}.md", "fields": {"name": cell(name, name)}} for n, name in names.items() if n != "04"]
+        recs += [{"file": "C-04.md", "fields": {"name": cell(None, "")}},  # missed: the label is there
+                 {"file": "C-05.md", "fields": {"name": cell(None, "")}}]  # absent: no label
+        self.replies = [json.dumps({"records": recs})]
+        res = self.ask(refs=[str(self.tmp / f"C-0{n}.md") for n in range(1, 6)], instruction="x",
+                       output={"fields": {"name": "text"}, "per": "file"})
+        r = res["result"]
+        self.assertEqual(r["records"]["C-04"]["name"], "Nora Haddad")  # taken from the file
+        self.assertIsNone(r["records"]["C-05"]["name"])
+        self.assertEqual((r["checks"]["verified"], r["checks"]["verified_absent"], r["checks"]["filled_from_file"]),
+                         (5, 1, 1))
+        self.assertEqual(res["local_calls"], 1)
+
+    def test_a_value_cut_short_is_not_learned(self):
+        texts = {"01": "the State of Oregon", "02": "England and Wales", "03": "the State of Texas"}
+        for n, law in texts.items():
+            (self.tmp / f"L-{n}.md").write_text(f"This Agreement is governed by the laws of {law}.\n", encoding="utf-8")
+        recs = [{"file": "L-01.md", "fields": {"law": cell("Oregon", "Oregon")}},
+                {"file": "L-02.md", "fields": {"law": cell("England and Wales", "England and Wales")}},
+                {"file": "L-03.md", "fields": {"law": cell("Texas", "Texas")}}]
+        self.replies = [json.dumps({"records": recs})]
+        res = self.ask(refs=[str(self.tmp / f"L-0{n}.md") for n in range(1, 4)], instruction="x",
+                       output={"fields": {"law": "text"}, "per": "file"})
+        self.assertEqual(res["result"]["checks"]["verified"], 0)
 
     def test_a_worse_retry_does_not_replace_the_first_answer(self):
         # the first value is right but its quote is not in the file; the retry drops the value

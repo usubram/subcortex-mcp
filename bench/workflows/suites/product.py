@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import io
+import os
 import random
 from pathlib import Path
 from typing import Any
@@ -137,11 +138,15 @@ ACTIONS = [
 ]
 
 
+# WF_FEEDBACK_ITEMS scales the feedback-themes case (default 120), to measure how cost grows with input.
+FEEDBACK_ITEMS = int(os.environ.get("WF_FEEDBACK_ITEMS") or 120)
+
+
 def _feedback() -> tuple[list[dict[str, str]], dict[str, str]]:
     rng = random.Random(SEED)
     items, truth = [], {}
     pool = [(t, p) for t, ps in PHRASES.items() for p in ps]
-    for i in range(120):
+    for i in range(FEEDBACK_ITEMS):
         theme, phrase = pool[i % len(pool)] if i < len(pool) else rng.choice(pool)
         text = rng.choice(OPENERS) + phrase + rng.choice(CLOSERS)
         fid = f"F{i + 1:03d}"
@@ -206,8 +211,8 @@ class ProductSuite(Suite):
 
     def cases(self, ctx: dict[str, Any]) -> list[Case]:
         return [
-            Case("feedback-themes", "Sort 120 feedback items into themes",
-                 "feedback.csv holds 120 customer feedback items. Assign every item exactly one theme from "
+            Case("feedback-themes", f"Sort {FEEDBACK_ITEMS} feedback items into themes",
+                 f"feedback.csv holds {FEEDBACK_ITEMS} customer feedback items. Assign every item exactly one theme from "
                  "taxonomy.md (use the theme keys). Do not change any files other than answer.json.",
                  {"type": "object", "properties": {"labels": {"type": "object", "additionalProperties": {
                      "type": "string", "enum": list(THEMES)}}}, "required": ["labels"], "additionalProperties": False},

@@ -14,8 +14,10 @@ A portable, zero-dependency Model Context Protocol (MCP) server that enables fro
 ### Tools
 
 v2 replaces v0.1's four tools (`get_local_capabilities`, `run_local_llm`, `record_delegation_skip`,
-`get_local_llm_stats`); the old names are gone. `capabilities`, `ask` and `feedback` are marked
-`anthropic/alwaysLoad`, so Claude Code loads them upfront instead of deferring them.
+`get_local_llm_stats`); the old names are gone. `ask` and `feedback` are marked
+`anthropic/alwaysLoad`, so Claude Code loads them upfront instead of deferring them. The local
+model's measured accuracy is in the server instructions, so agents need not call `capabilities`
+before delegating.
 
 1. **`capabilities`** — A compact (~800 bytes) envelope for deciding whether to delegate: host tier
    and `data_policy`, holdout arm, backend (`loopback` or `lan`) and models with their real
@@ -26,7 +28,10 @@ v2 replaces v0.1's four tools (`get_local_capabilities`, `run_local_llm`, `recor
    `refs`: `path`, `path:start-end`, `path#Symbol` (a class, function or method, found by the
    slicer) or a glob. `instruction` (≤ 1,000 characters). `output`: `answer` (default),
    `summary`, `findings` (quote-checked citations), `outline` (symbols and line ranges, no model
-   call) or `{"json_schema": {...}}`. Also `max_output_tokens`, `task_class`, `model`.
+   call), `{"json_schema": {...}}` or checked extraction `{"fields": {...}}`. Also
+   `max_output_tokens`, `task_class`, `model`, and `write_to` / `write_key` / `write_shape` (write
+   the result into the task's answer file and return only a receipt: the checks, what is left to
+   judge, and a `verdict` when nothing is).
    Returns `{call_id, status: ok|refused|failed, result, grounding?, tokens, model, latency_s}`.
    Refusals are immediate and typed (`ctx_exceeded` with the size needed, `policy`, `holdout`),
    never a silent truncation. `call_id` hashes the arguments and every file's content: an
@@ -42,10 +47,9 @@ v2 replaces v0.1's four tools (`get_local_capabilities`, `run_local_llm`, `recor
    cloud worker) or both; plus the holdout comparison when client telemetry is ingested.
 
 ### Resources
-- `subcortex://capabilities`
-- `subcortex://stats/session`
-- `subcortex://stats/daily`
-- `subcortex://stats/weekly`
+Not advertised: a client that sees resources adds resource tools to every prompt, and `stats`
+serves the same data. `resources/read` still answers `subcortex://capabilities` and
+`subcortex://stats/{session,daily,weekly}` for clients that ask.
 
 ## Installation
 
@@ -126,28 +130,20 @@ the local model's measured accuracy rather than from input size:
 ```markdown
 ## Local model (subcortex)
 
-A local model runs on this machine through the `subcortex` MCP server. Its work costs no cloud
-tokens, does not count against your usage limits, and keeps the data on this machine.
+A local model runs on this machine through the `subcortex` MCP server: its work costs no cloud
+tokens and keeps the data here. Its server instructions give its measured accuracy per kind of
+work and how to call it.
 
-1. Call `capabilities` before you start a task. `measured` lists the local model's scored accuracy
-   per kind of work (extraction, inventory, classification, ...) on tasks with known answers.
-2. If the task is a kind measured at 0.9 or higher, give it to the local model with `ask`, whatever
-   the size of the input: pass the files as `refs` (paths or globs). For extraction use the output
-   `{"fields": {...}}`: give each field a type, and give text that follows a label or phrase as
-   `after` (e.g. `"after": "Invoice number:"`), so subcortex can check it; other text comes back
-   for you to judge from its quote. Add a short `description` where the field's name differs from
-   the files' wording. Split many items into batches.
-3. If the task or the repository says the data is private or must not leave the machine, use `ask`
-   and do not read those files yourself.
-4. Fields `ask` reports as `verified` were checked against the files by subcortex: use them as they
-   are. For each field under `review` (`judge` or `failed`), decide from its quote, and open a file
-   only when the quote is not enough. For other outputs, spot-check at 0.95 or higher and verify
-   below that. Do kinds measured below 0.7, and kinds not measured, yourself.
-5. After using a result, call `feedback` with its `call_id` (accept, or reject with a reason). If
-   you decide not to delegate, call `feedback` with event `skip` and the reason.
+1. For a kind of work measured at 0.9 or higher, or data that must stay on this machine, use `ask`
+   and do not read the files yourself.
+2. If the result is your answer file, have `ask` write it (`write_to`), and stop when the
+   receipt's `verdict` says it is complete.
+3. Do kinds measured below 0.7, and kinds not measured, yourself.
 ```
 
-The rule leans on `capabilities.measured`, the local model's scored accuracy per kind of work.
+The rule says only when to delegate; how to call `ask` is in subcortex's server instructions, so
+it is not paid for twice in every request. It leans on the local model's measured accuracy per
+kind of work, which subcortex puts in its server instructions (and in `capabilities.measured`).
 Without it, an agent has no evidence that the local model is any good and does the work itself;
 in the workflow evals, Sonnet followed none of an earlier, size-based version of this rule (it
 ignored even "call `capabilities`") and Haiku declined because the inputs were "small".

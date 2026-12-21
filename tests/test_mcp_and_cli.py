@@ -135,8 +135,12 @@ class EndToEndMCPAndCLITests(unittest.TestCase):
         tools = responses[2]["result"]["tools"]
         self.assertEqual([t["name"] for t in tools], ["capabilities", "ask", "feedback", "stats"])
         self.assertEqual([t["name"] for t in tools if t.get("_meta", {}).get("anthropic/alwaysLoad")],
-                         ["capabilities", "ask", "feedback"])
+                         ["ask", "feedback"])
         self.assertLess(len(init_res["instructions"]), 4096)
+        # measured accuracy rides in the instructions, so agents need no `capabilities` call
+        self.assertIn("measured accuracy", init_res["instructions"].lower())
+        # no resources advertised (clients would add resource tools to every prompt); they still answer
+        self.assertNotIn("resources", init_res["capabilities"])
 
         res_uris = [r["uri"] for r in responses[3]["result"]["resources"]]
         self.assertIn("subcortex://capabilities", res_uris)

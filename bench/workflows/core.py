@@ -6,7 +6,9 @@ and a scorer. Every case can run under four **arms**:
 
   local         the local model does the whole task through subcortex (no cloud, no egress)
   cloud         the frontier model alone, headless `claude -p`, no subcortex
-  hybrid-tool   the frontier model with subcortex as an MCP server and the routing rule in CLAUDE.md
+  cloud-tuned   the same, with EFFICIENCY_RULE in CLAUDE.md: the cloud-only baseline at its best
+  hybrid-tool   the frontier model with subcortex as an MCP server; CLAUDE.md holds the routing rule
+                and EFFICIENCY_RULE, so it is compared against an equally tuned cloud-only arm
   hybrid-draft  the local model drafts the answer first; the frontier model verifies and finalizes it
 
 Every arm produces the same `answer.json`, scored by the case. Runs record quality, cloud
@@ -37,32 +39,36 @@ from bench import run as benchrun
 BENCH = benchrun.BENCH
 REPO = benchrun.REPO
 SRC = benchrun.SRC
-ARMS = ("local", "cloud", "hybrid-tool", "hybrid-draft")
-NEEDS_CLOUD = {"cloud", "hybrid-tool", "hybrid-draft"}
+ARMS = ("local", "cloud", "cloud-tuned", "hybrid-tool", "hybrid-draft")
+NEEDS_CLOUD = {"cloud", "cloud-tuned", "hybrid-tool", "hybrid-draft"}
 NEEDS_LOCAL = {"local", "hybrid-tool", "hybrid-draft"}
 
 # The routing rule hybrid-tool writes to CLAUDE.md. Keep it identical to the README's.
 ROUTING_RULE = """# Local model (subcortex)
 
-A local model runs on this machine through the `subcortex` MCP server. Its work costs no cloud
-tokens, does not count against your usage limits, and keeps the data on this machine.
+A local model runs on this machine through the `subcortex` MCP server: its work costs no cloud
+tokens and keeps the data here. Its server instructions give its measured accuracy per kind of
+work and how to call it.
 
-1. Call `capabilities` before you start a task. `measured` lists the local model's scored accuracy
-   per kind of work (extraction, inventory, classification, ...) on tasks with known answers.
-2. If the task is a kind measured at 0.9 or higher, give it to the local model with `ask`, whatever
-   the size of the input: pass the files as `refs` (paths or globs). For extraction use the output
-   `{"fields": {...}}`: give each field a type, and give text that follows a label or phrase as
-   `after` (e.g. `"after": "Invoice number:"`), so subcortex can check it; other text comes back
-   for you to judge from its quote. Add a short `description` where the field's name differs from
-   the files' wording. Split many items into batches.
-3. If the task or the repository says the data is private or must not leave the machine, use `ask`
-   and do not read those files yourself.
-4. Fields `ask` reports as `verified` were checked against the files by subcortex: use them as they
-   are. For each field under `review` (`judge` or `failed`), decide from its quote, and open a file
-   only when the quote is not enough. For other outputs, spot-check at 0.95 or higher and verify
-   below that. Do kinds measured below 0.7, and kinds not measured, yourself.
-5. After using a result, call `feedback` with its `call_id` (accept, or reject with a reason). If
-   you decide not to delegate, call `feedback` with event `skip` and the reason.
+1. For a kind of work measured at 0.9 or higher, or data that must stay on this machine, use `ask`
+   and do not read the files yourself.
+2. If the result is your answer file, have `ask` write it (`write_to`), and stop when the
+   receipt's `verdict` says it is complete.
+3. Do kinds measured below 0.7, and kinds not measured, yourself.
+"""
+
+# What a cost-conscious team would put in CLAUDE.md for any agent: generic, not about any case.
+EFFICIENCY_RULE = """# Working efficiently
+
+Every request you make costs money, so finish the task in as few steps as you can.
+
+1. Read every input file you need in one command (e.g. `cat a.md b.md` or `head -n 400 dir/*`),
+   not one at a time, and do not read a file twice.
+2. Write the answer file in one step with the Write tool. Heredocs, `$(...)` and shell variables
+   are blocked here.
+3. Do not re-read, re-check or print a file you wrote, and do not verify with extra searches unless
+   the input is ambiguous.
+4. When the answer is written, reply with one word.
 """
 
 # The kind of work each case measures (subcortex.calibration.KINDS), for `calibrate`.
@@ -395,7 +401,9 @@ def run_claude(case: Case, arm: str, cloud: str, workdir: Path, run: dict[str, A
         env["SUBCORTEX_CALIBRATION_PATH"] = run.get("calibration") or os.devnull
         mcp["mcpServers"]["subcortex"] = {"command": run["python"], "args": ["-m", "subcortex"], "env": env}
         allowed += [f"mcp__subcortex__{t}" for t in ("capabilities", "ask", "feedback", "stats")]
-        (workdir / "CLAUDE.md").write_text(ROUTING_RULE)
+        (workdir / "CLAUDE.md").write_text(ROUTING_RULE + "\n" + EFFICIENCY_RULE)
+    elif arm == "cloud-tuned":
+        (workdir / "CLAUDE.md").write_text(EFFICIENCY_RULE)
     mcp_path = cell_dir / "mcp.json"
     mcp_path.write_text(json.dumps(mcp, indent=2))
     # the warm-up's own subcortex calls (if any) go to a separate DB; the tool list is identical
