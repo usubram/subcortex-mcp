@@ -248,16 +248,16 @@ class HoldoutTests(unittest.TestCase):
             })
             service = SubcortexService(cfg)
             service._client_link = ClientSessionLink(env={"CLAUDE_CODE_SESSION_ID": holdout_sid})
-            caps = service.get_local_capabilities()
+            caps = service.inventory()
             self.assertFalse(caps["delegation"]["enabled"])
             with self.assertRaises(SubcortexError) as ctx:
-                service.run_local_llm(instruction="x", file_paths=[f"{tmp}/does-not-exist.log"])
+                service.delegate(instruction="x", file_paths=[f"{tmp}/does-not-exist.log"])
             self.assertEqual(ctx.exception.error_type, "holdout")
             self.assertIsNone(service.last_call_id)
 
             service._client_link = ClientSessionLink(env={"CLAUDE_CODE_SESSION_ID": treated_sid})
-            self.assertTrue(service.get_local_capabilities()["delegation"]["enabled"])
-            service.run_local_llm(instruction="Count errors", model="qwen2.5-coder:7b",
+            self.assertTrue(service.inventory()["delegation"]["enabled"])
+            service.delegate(instruction="Count errors", model="qwen2.5-coder:7b",
                                   file_paths=[f"{tmp}/a.log"])
             self.assertIsNotNone(service.last_call_id)
             service.close()

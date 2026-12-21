@@ -269,6 +269,19 @@ class BackendTests(unittest.TestCase):
                 )
             )
             self.assertEqual(srv.last_chat_payload["options"]["num_ctx"], 16384)
+            self.assertNotIn("seed", srv.last_chat_payload["options"])
+
+            # Pinned sampling (bench, reproducible runs) goes out as options.seed/temperature.
+            backend.chat_stream(
+                InferenceRequest(
+                    model="llama3.1:8b",
+                    messages=[{"role": "user", "content": "Seeded call"}],
+                    temperature=0.0,
+                    seed=42,
+                )
+            )
+            self.assertEqual(srv.last_chat_payload["options"]["seed"], 42)
+            self.assertEqual(srv.last_chat_payload["options"]["temperature"], 0.0)
         finally:
             srv.close()
 

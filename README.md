@@ -5,23 +5,51 @@ A portable, zero-dependency Model Context Protocol (MCP) server that enables fro
 ## Philosophy
 
 - **Generic execution, not task-specific tools:** Exposes live local hardware, model metadata (`effective_context_length` vs. `trained_context_length`, `gpu_offload_pct`, warm/cold status), and observed performance so the cloud LLM decides *what* to delegate, *which* model to pick, and *how* to prompt it.
-- **Pass-by-reference file reading with pre-flight safety:** `run_local_llm` reads `file_paths` (paths, `path:start-end` line ranges, and globs) directly from disk into the local prompt under strict directory sandboxing (`SUBCORTEX_ALLOWED_DIRS`). Before calling the local model, a pre-flight token gate fails fast with per-file token & line breakdowns if `prompt_tokens + max_tokens` exceeds `90%` of `effective_context_length`. The gate counts conservatively (3 bytes per token plus 15%, since code tokenizes densely), and the window it budgets against is sent to Ollama as `options.num_ctx` on every request, so an accepted prompt is never silently front-truncated.
+- **Pass-by-reference file reading with pre-flight safety:** `ask` reads `refs` (paths, `path:start-end` line ranges, `path#Symbol`, and globs) directly from disk into the local prompt under strict directory sandboxing (`SUBCORTEX_ALLOWED_DIRS`). Before calling the local model, a pre-flight token gate fails fast with per-file token & line breakdowns if `prompt_tokens + max_tokens` exceeds `90%` of `effective_context_length`. The gate counts conservatively (3 bytes per token plus 15%, since code tokenizes densely), and the window it budgets against is sent to Ollama as `options.num_ctx` on every request, so an accepted prompt is never silently front-truncated.
 - **Honest net ROI & bloat protection:** Enforces a server-side default `max_tokens` ceiling (`1024`, capped at `4096`), subtracts cloud input re-ingestion cost of returned tool outputs from avoided cloud spend, and flags verbose inspection responses (`bytes_returned > bytes_read_locally`) as `context_bloat` and slow calls (`>180s`) as `cache_ttl_risk`.
 - **Portable everywhere:** Pure Python 3.11+ standard library (zero external runtime dependencies). Runs over `stdio` on an isolated laptop or Streamable HTTP (`--transport http`) on a remote GPU server.
 
 ## MCP Tools & Resources
 
 ### Tools
-1. **`get_local_capabilities`** — Discovers local models (name, parameter size, `capability_tier`, quantization, `trained_context_length`, `effective_context_length` + source, `gpu_offload_pct` / VRAM vs. CPU split), GPU/VRAM state, warm vs. cold status, rolling observed `tokens/sec` & TTFT, execution defaults, and sandbox boundaries.
-2. **`run_local_llm`** — Generic execution primitive accepting `instruction`, `system_prompt`, `model`, `file_paths` (strings, `path:start-end`, globs, or `{path|glob, start_line, end_line, max_files}`), `include_line_numbers` (default `true`, prepending 1-based line offsets so local models cite accurate line ranges), `output_format` (`"json"`, JSON Schema object, or format hint), `task_tag`, `temperature`, and `max_tokens` (defaults to `1024`, capped at `4096`). Streams internally to measure exact TTFT and `tokens/sec`, enforces the pre-flight `context_overflow` gate, detects `context_bloat` & `degenerate_output`, and logs honest net ROI telemetry.
-3. **`record_delegation_skip`** — Lightweight (`<1ms`) SQLite telemetry tool recording why a candidate coding subtask was intentionally kept in the cloud (`model_too_small`, `context_too_large`, `already_in_context`, `direct_edit_faster`, `out_of_sandbox`, `high_complexity`, or `prior_low_quality`), providing visibility into delegation coverage without burning turns on trivial steps.
-4. **`get_local_llm_stats`** — Returns `session`, `daily`, `weekly`, or `all` ROI, context-compression, bloat/TTL-risk, skip-reason, and performance summaries broken down by `model` and `task_tag`.
+
+v2 replaces v0.1's four tools (`get_local_capabilities`, `run_local_llm`, `record_delegation_skip`,
+`get_local_llm_stats`); the old names are gone. `ask` and `feedback` are marked
+`anthropic/alwaysLoad`, so Claude Code loads them upfront instead of deferring them. The local
+model's measured accuracy is in the server instructions, so agents need not call `capabilities`
+before delegating.
+
+1. **`capabilities`** — A compact (~800 bytes) envelope for deciding whether to delegate: host tier
+   and `data_policy`, holdout arm, backend (`loopback` or `lan`) and models with their real
+   context windows, input/output limits, slicer languages, and per task class `n`,
+   `success_lb95`, `break_even` (the success rate at which delegating pays for itself),
+   `eligible`, `est_blocked_s` and `est_inline_s`.
+2. **`ask`** — Read-only query by the local model over files read from disk.
+   `refs`: `path`, `path:start-end`, `path#Symbol` (a class, function or method, found by the
+   slicer) or a glob. `instruction` (≤ 1,000 characters). `output`: `answer` (default),
+   `summary`, `findings` (quote-checked citations), `outline` (symbols and line ranges, no model
+   call), `{"json_schema": {...}}` or checked extraction `{"fields": {...}}`. Also
+   `max_output_tokens`, `task_class`, `model`, and `write_to` / `write_key` / `write_shape` (write
+   the result into the task's answer file and return only a receipt: the checks, what is left to
+   judge, and a `verdict` when nothing is).
+   Returns `{call_id, status: ok|refused|failed, result, grounding?, tokens, model, latency_s}`.
+   Refusals are immediate and typed (`ctx_exceeded` with the size needed, `policy`, `holdout`),
+   never a silent truncation. `call_id` hashes the arguments and every file's content: an
+   identical repeat within `ask_cache_ttl_seconds` returns the stored result without a model call.
+3. **`feedback`** — `accept` (`used_as_is`, `used_with_edits`), `reject` or `escalate`
+   (`bad_citation`, `wrong_change`, `incomplete`, `verify_gap`, `too_slow`) ask results by
+   `call_ids`, or `skip` a task deliberately kept in the cloud (`no_verify_profile`,
+   `ctx_exceeded`, `latency_budget`, `ineligible_class`, `small_edit`,
+   `needs_cross_file_reasoning`, `already_in_context`, `policy`). Rejections zero the call's
+   success in the ledger; accepts count toward strict success.
+4. **`stats`** — The outcome ledger for `window` (`session`, `24h`, `7d`, `30d`, `all`), grouped
+   `by` task class, model, session or day, against `baseline` B1 (frontier inline), B2 (small
+   cloud worker) or both; plus the holdout comparison when client telemetry is ingested.
 
 ### Resources
-- `subcortex://capabilities`
-- `subcortex://stats/session`
-- `subcortex://stats/daily`
-- `subcortex://stats/weekly`
+Not advertised: a client that sees resources adds resource tools to every prompt, and `stats`
+serves the same data. `resources/read` still answers `subcortex://capabilities` and
+`subcortex://stats/{session,daily,weekly}` for clients that ask.
 
 ## Installation
 
@@ -67,41 +95,88 @@ pip install -e .
 }
 ```
 
-### Claude Code (`~/.claude.json` or project `.mcp.json`)
-```json
-{
-  "mcpServers": {
-    "subcortex": {
-      "command": "subcortex",
-      "args": [],
-      "env": {
-        "SUBCORTEX_BACKEND_URL": "http://localhost:11434",
-        "SUBCORTEX_BACKEND_TYPE": "ollama",
-        "SUBCORTEX_DEFAULT_MODEL": "qwen2.5-coder:7b",
-        "SUBCORTEX_REFERENCE_MODEL": "claude-sonnet-4-6",
-        "SUBCORTEX_KEEP_ALIVE": "15m",
-        "SUBCORTEX_DEFAULT_MAX_TOKENS": "1024"
-      }
-    }
-  }
-}
+### Claude Code
+
+Register the server for all projects, with the context window sent to Ollama on every request:
+
+```bash
+claude mcp add --scope user subcortex \
+  -e SUBCORTEX_BACKEND_URL=http://localhost:11434 -e SUBCORTEX_BACKEND_TYPE=ollama \
+  -e SUBCORTEX_DEFAULT_MODEL=qwen2.5-coder:7b -e SUBCORTEX_REFERENCE_MODEL=claude-opus-5-5 \
+  -e SUBCORTEX_DEFAULT_NUM_CTX=16384 -e SUBCORTEX_KEEP_ALIVE=15m \
+  -- subcortex
 ```
 
-### Recommended Agent Routing Rule (`~/.gemini/config/GEMINI.md` or `AGENTS.md`)
-Having the MCP connected makes the tools available, but cloud models often stay in their native read/edit loop unless instructed when to delegate. Adding a concise rule like this dramatically improves productive delegation and keeps responses compact:
+Set `SUBCORTEX_REFERENCE_MODEL` to the model your sessions run, since it is the ledger's B1
+baseline. Then, in `~/.claude/settings.json`:
+
+- allow the tools so they run without a prompt each time:
+  `"permissions": {"allow": ["mcp__subcortex__capabilities", "mcp__subcortex__ask", "mcp__subcortex__feedback", "mcp__subcortex__stats"]}`
+- add the session hooks (`subcortex hook config` prints them) so calls link to Claude Code sessions
+- add the OpenTelemetry `env` block (`subcortex otel config`) and run `subcortex otel serve`, so
+  the ledger uses measured spend and timing
+
+The server's MCP instructions and the upfront-loaded `capabilities` and `ask` tools are not
+enough on their own to get Claude Code to delegate. In the benchmark (`bench/`), Opus, Sonnet and
+Haiku 5.5 sessions with subcortex connected made no subcortex calls and never mentioned it, on a
+400-line task and on a 5.5k-line one. Add a routing rule (next section) to `CLAUDE.md` if you want
+delegation to happen. Whether that rule makes delegation pay off has not been measured yet.
+
+### Recommended Agent Routing Rule (`CLAUDE.md`, `~/.gemini/config/GEMINI.md` or `AGENTS.md`)
+Connecting the MCP server makes the tools available, but cloud models stay in their own read/edit
+loop unless told when to delegate (see the Claude Code note above). This rule tells them when, from
+the local model's measured accuracy rather than from input size:
 
 ```markdown
-## Local LLM Delegation (`subcortex` MCP)
-- Call `get_local_capabilities` early to check `effective_context_length`, `gpu_offload_pct`, warm status, and `sandbox.allowed_dirs`.
-- Default-delegate via `run_local_llm` with `file_paths` before cloud reads for:
-  - Pre-edit scouting of unfamiliar files >150 lines (`task_tag: "scout"`, `max_tokens: 600–900`)
-  - Log/build/test failure triage (`task_tag: "log_triage"`, `max_tokens: 600–900`)
-  - Unit test, fixture, or boilerplate drafts (`task_tag: "test_draft"` / `"boilerplate"`, `max_tokens: 1200–2000`)
-  - Post-edit diff review (`task_tag: "diff_review"`, `max_tokens: 600–900`)
-- If `context_overflow` is returned, use its per-file token & line counts to retry with `path:start-end` slices.
-- Keep final code edits, complex architecture, and subtle multi-file debugging in the cloud model.
-- For multi-step tasks where candidate subtasks stayed in the cloud, call `record_delegation_skip` at most once per task.
+## Local model (subcortex)
+
+A local model runs on this machine through the `subcortex` MCP server: its work costs no cloud
+tokens and keeps the data here. Its server instructions give its measured accuracy per kind of
+work and how to call it.
+
+1. For a kind of work measured at 0.9 or higher, or data that must stay on this machine, use `ask`
+   and do not read the files yourself.
+2. If the result is your answer file, have `ask` write it (`write_to`), and stop when the
+   receipt's `verdict` says it is complete.
+3. Do kinds measured below 0.7, and kinds not measured, yourself.
 ```
+
+The rule says only when to delegate; how to call `ask` is in subcortex's server instructions, so
+it is not paid for twice in every request. It leans on the local model's measured accuracy per
+kind of work, which subcortex puts in its server instructions (and in `capabilities.measured`).
+Without it, an agent has no evidence that the local model is any good and does the work itself;
+in the workflow evals, Sonnet followed none of an earlier, size-based version of this rule (it
+ignored even "call `capabilities`") and Haiku declined because the inputs were "small".
+
+### Measured accuracy (`calibration.json`)
+`capabilities` shows two kinds of evidence:
+
+- `measured`: per kind of work (`extraction`, `inventory`, `classification`, `status_tracking`,
+  `code_location`, `log_triage`, `review_judgement`), the recommended model's mean and worst score
+  on tasks with known answers. It comes from `$XDG_DATA_HOME/subcortex/calibration.json`
+  (`SUBCORTEX_CALIBRATION_PATH`) and is shown only for the model, and build, that was measured.
+- `envelope`: per task class, this machine's own delegation success from `feedback`, against the
+  success rate delegation needs to break even. Empty until the agent has delegated.
+
+`evidence` says in words what is available, including "none yet". Write the calibration file
+from the workflow evals' `local` arm (free; nothing leaves the machine):
+
+```bash
+python3 -m bench.workflows run --arm local --endpoint local-5060
+python3 -m bench.workflows calibrate bench/results/*-wf      # newest run per case wins
+```
+
+Measured on qwen2.5-coder:7b (Q4_K_M, RTX 5060 Laptop 8 GB), one run per case:
+
+| kind | quality | worst | cases |
+|---|---|---|---|
+| inventory | 0.99 | 0.97 | API inventory, telemetry importers, env vars |
+| extraction | 0.97 | 0.91 | contract fields, PII inventory, meeting action items |
+| status_tracking | 0.97 | 0.93 | change progress, requirement traceability |
+| classification | 0.90 | 0.85 | feedback themes, ticket routing |
+| log_triage | 0.70 | 0.70 | incident root cause |
+| code_location | 0.67 | 0.67 | locate behaviour in an 11k-line codebase |
+| review_judgement | 0.51 | 0.44 | PR screening, spec drift, stale docs |
 
 ### Remote GPU Server (Streamable HTTP + Prometheus `/metrics`)
 Start the server on your GPU host:
@@ -134,7 +209,7 @@ Features include:
 - **Honest Gross vs. Net Cloud Savings** (subtracting both cloud input re-ingestion cost of returned responses and rework), with an interactive "What-if Cloud Reference Model" pricing comparator
 - **Usage & Benefit Time-Series** (calls, net/gross $, tokens, context bytes offloaded, latency & TTFT) and **Day × Hour Invocation Heatmap**
 - **Task Tag ROI Matrix** (first-pass yield, rework rate, compression ratio, automated ROI verdict including `context_bloat` & `low_roi`) and **Model Comparison** (warm vs. cold TTFT, p50/p95 latency, tok/s, GPU offload %)
-- **Friction, Skip & MCP Event Diagnostics** (rework reasons, errors/timeouts/overflows, `record_delegation_skip` reasons, `cache_ttl_risk` badges, and invocation counts across all 4 MCP tools)
+- **Friction, Skip & MCP Event Diagnostics** (rework reasons, errors/timeouts/overflows, `feedback` skip reasons, `cache_ttl_risk` badges, and invocation counts across the MCP tools)
 - **Searchable Invocation Log & Call Inspector Drawer** (instruction preview, latency breakdown bar, pass-by-reference files, and session timeline), plus **CSV / JSON export**
 
 ## Outcome Ledger (Phase 0)
@@ -191,12 +266,12 @@ always exit 0. If you set `SUBCORTEX_DB_PATH` only in the MCP server's `env`, ru
 
 subcortex parses source files deterministically (no model call) to give two things:
 
-- **`get_file_outline`**: an MCP tool listing each file's classes, functions, methods and types
-  with their line ranges, so the client can pick tight `path:start-end` slices.
-- **Slice snapping**: a `path:start-end` slice passed to `run_local_llm` that cuts through a
-  function or method is widened to the whole definition (capped at 400 lines), so the local model
-  never sees half a function. Each widened slice is named in `warnings`; pass
-  `snap_to_symbols: false` to send ranges exactly as given.
+- **`ask` with `output: "outline"`**: each file's classes, functions, methods and types with
+  their line ranges, without calling a model, so the client can pick tight slices. `path#Symbol`
+  refs use the same outline to read exactly one definition.
+- **Slice snapping**: a `path:start-end` ref that cuts through a function or method is widened to
+  the whole definition (capped at 400 lines), so the local model never sees half a function. Each
+  widened slice is named in `warnings`.
 
 Python works out of the box through the stdlib `ast` module. For JavaScript, TypeScript/TSX, Go,
 Rust, Java, C, C++ and Bash, and for Python files with syntax errors, install the optional
@@ -206,8 +281,24 @@ tree-sitter extra:
 pip install 'subcortex-mcp[slicer]'
 ```
 
-`get_local_capabilities` reports which backend each language uses (`slicer.languages`).
+`capabilities` lists the languages tree-sitter handles (`slicer.tree_sitter`).
 Outlines are cached by content hash, so nothing can go stale.
+
+### Citation-checked findings
+
+`ask` with `output: "findings"` makes the local model return findings shaped as
+`{file, line_start, line_end, quote, claim, confidence}` (enforced with a JSON Schema), and checks
+every one against the exact text subcortex sent: the file must be one of the files in the
+prompt, the lines must be inside what was sent, and the quote (whitespace normalised, copied
+line-number prefixes ignored) must appear within the cited lines.
+
+Only verified findings are returned in `result`. The `grounding` block counts the rest
+(`cited`, `verified`, `dropped`, `dropped_by_reason`, and up to ten `dropped_detail` entries), each
+with a reason: `quote_not_found` (the text is not in what was sent), `wrong_lines` (the text
+exists, but elsewhere; `found_at` gives its real lines), `lines_not_sent`, `unknown_file`,
+`bad_line_range`, `quote_too_short`. When fewer than 80% of a call's findings verify, or the output
+is not findings JSON, the call is degenerate: the ledger gives it no success credit. An empty
+`{"findings": []}` is a valid answer.
 
 ### Claude Code telemetry (measured spend, timing and outcomes)
 
@@ -237,8 +328,8 @@ responses, tool parameters and commands are dropped on arrival.
 
 Set `holdout_rate` (e.g. `0.15`) to hold out that share of sessions with delegation off. The arm
 is a hash of the client session id, so it is stable and needs no storage. In a holdout session,
-`get_local_capabilities` reports `delegation.enabled: false` and `run_local_llm` refuses with
-`error_type: "holdout"` before reading any file. The report compares arms on geometric-mean
+`capabilities` reports `delegation.enabled: false` and `ask` returns `status: "refused"` with
+code `holdout` before reading any file (`output: "outline"` stays available: it is not delegation). The report compares arms on geometric-mean
 FCPSO with a 95% interval, and gives the observed log-cost spread and the sessions per arm it
 implies for detecting a 20% change.
 
@@ -286,7 +377,7 @@ Telemetry SQLite database is stored at `~/.local/share/subcortex/telemetry.db` (
 | `SUBCORTEX_DEFAULT_NUM_CTX` | *(unset)* | Context window sent to Ollama as `options.num_ctx` on every request and budgeted against by the pre-flight gate (capped at the model's trained length). Unset: the loaded model's live window, else the Modelfile, else Ollama's VRAM-tier default, else 4096. Changing it reloads the model once. |
 | `SUBCORTEX_DEFAULT_MAX_TOKENS` | `1024` | Server-side default `max_tokens` when caller omits it |
 | `SUBCORTEX_MAX_OUTPUT_TOKENS` | `4096` | Hard upper cap on `max_tokens` per local call |
-| `SUBCORTEX_ALLOWED_DIRS` | current working dir | Path-separated (`:` or `,`) allowlist for `file_paths` reads |
+| `SUBCORTEX_ALLOWED_DIRS` | current working dir | Path-separated (`:` or `,`) allowlist for `ask` refs |
 | `SUBCORTEX_MAX_FILE_BYTES` | `524288` | Max bytes read per file (512 KiB) |
 | `SUBCORTEX_MAX_TOTAL_BYTES` | `2097152` | Max combined bytes read per call (2 MiB) |
 | `SUBCORTEX_CONTEXT_UTILIZATION_LIMIT` | `0.90` | Pre-flight context budget fraction before failing fast with `context_overflow` |
@@ -295,7 +386,11 @@ Telemetry SQLite database is stored at `~/.local/share/subcortex/telemetry.db` (
 | `SUBCORTEX_PRICE_INPUT_PER_1M` | *(table)* | Override input USD per 1M tokens |
 | `SUBCORTEX_PRICE_OUTPUT_PER_1M` | *(table)* | Override output USD per 1M tokens |
 | `SUBCORTEX_REWORK_WINDOW_SECONDS` | `300` | Lookback window for line-range-aware rework heuristics |
-| `SUBCORTEX_CACHE_TTL_RISK_SECONDS` | `180` | Latency threshold (seconds) above which calls flag `cache_ttl_risk` |
+| `SUBCORTEX_CACHE_TTL_RISK_SECONDS` | `180` | Latency threshold (seconds) above which calls flag `cache_ttl_risk`; reported as `ttl_budget_s` |
+| `SUBCORTEX_TEMPERATURE` | runtime default | Sampling temperature for every local call; `0` with a seed makes output reproducible on one machine |
+| `SUBCORTEX_SEED` | unset | Sampling seed sent to the backend (Ollama `options.seed`, OpenAI-compatible `seed`) |
+| `SUBCORTEX_DATA_POLICY` | `local_only` | `local_only`: `ask` refuses (`policy`) unless the inference backend is on this host. `lan_ok`: a LAN backend is allowed |
+| `SUBCORTEX_ASK_CACHE_TTL_SECONDS` | `3600` | Identical `ask` calls (same arguments and file contents) within this window return the stored result; `0` disables |
 | `SUBCORTEX_TRANSPORT` | `stdio` | `stdio` or `http` |
 | `SUBCORTEX_HOST` / `SUBCORTEX_PORT` | `127.0.0.1` / `8765` | Bind host & port for HTTP transport |
 | `SUBCORTEX_METRICS_ENABLED` | `true` | Enable `/metrics` Prometheus endpoint |
@@ -306,3 +401,63 @@ Telemetry SQLite database is stored at `~/.local/share/subcortex/telemetry.db` (
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
+
+## Workflow evals
+
+`bench/workflows/` holds one test suite per way teams use AI agents and LLMs. Each case is a
+real task with mechanically computed ground truth, and runs under four arms, so you can see
+where a local model helps and where it does not:
+
+| arm | what runs | needs |
+|---|---|---|
+| `local` | the local model does the whole task through subcortex; nothing leaves the machine | `--endpoint` |
+| `cloud` | the frontier model alone (`claude -p`, no subcortex) | `--cloud` |
+| `hybrid-tool` | the frontier model with subcortex as an MCP server and a routing rule in `CLAUDE.md` | both |
+| `hybrid-draft` | the local model drafts the answer; the frontier model verifies and finalizes it | both |
+
+| suite | workflow | cases |
+|---|---|---|
+| `spec_driven` | spec-driven development (OpenSpec layout) | spec drift, traceability matrix, change progress |
+| `explore` | exploration and onboarding (this repo's own source at a pinned commit) | locate behaviour, env inventory, dependents |
+| `product` | product and requirements work | feedback themes (120 items), meeting action items |
+| `review` | review and governance | screen 14 or 4 pull requests against a checklist |
+| `docs` | docs and knowledge | stale documentation, public API inventory |
+| `ops` | operations and support | incident root cause across 4 services' logs, ticket routing |
+| `private_data` | data that must not leave the building | contract fields, personal-data inventory; counts what leaks to the cloud |
+
+Every arm writes the same `answer.json`, scored in [0, 1] against the ground truth. Each run also
+records cloud cost, tokens and turns, local calls and seconds, wall time, sensitive values that
+reached the frontier model, and the system (OS, machine) and local endpoint (hardware, runtime,
+quantization, model digest). It runs on Linux and macOS; endpoints in `bench/matrix.toml` can
+point at this machine, another machine on the LAN, or a Mac.
+
+```bash
+python3 -m bench.workflows list
+python3 -m bench.workflows run --suite review --case screen-sample --arm local --endpoint local-5060
+python3 -m bench.workflows run --suite ops --arm cloud --arm hybrid-draft --cloud claude-haiku-5-5 --endpoint mac
+python3 -m bench.workflows run --arm local --dry-run        # print the plan only
+python3 -m bench.workflows report bench/results/<run>
+```
+
+`hybrid-tool` agents see the measured accuracy in `calibration.json` (`--calibration PATH`,
+default the data-dir file if present; `--no-calibration` for none); a copy is kept with the results.
+
+`tests/test_workflow_suites.py` checks every suite offline: fixtures build identically twice, each
+case scores its ideal answer 1.0 and an empty one lower, and every local pipeline runs end to end.
+
+## Benchmark
+
+`bench/` runs the same prompt against the same code with different cloud models and different
+local endpoints (this GPU, a LAN machine, a Mac), and reports what each combination cost and
+whether it worked. See `bench/matrix.example.toml`. Two scenarios ship with it, and neither is
+one where delegation is expected to pay; both are controls. `promotions` is 60 generated rule
+modules (5.5k lines) with six planted bugs scored by hidden tests the agent never sees. It is a
+judgement-heavy audit ending in a code edit: the whole tree fits in context, and a local model's
+"this module is fine" cannot be trusted without re-reading it. `orders` is about 400 lines. Agent work trees are created outside the repo, under the system temp directory.
+
+```bash
+cp bench/matrix.example.toml bench/matrix.toml   # edit endpoints
+python3 bench/run.py local    # fixed ask probes per endpoint: latency, grounding, reproducibility
+python3 bench/run.py e2e      # claude -p per cloud model x endpoint, plus a no-subcortex control
+```
+

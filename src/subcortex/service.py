@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import time
 import uuid
@@ -12,13 +13,19 @@ from typing import Any
 from subcortex import __version__, slicer
 from subcortex.backends import InferenceBackend, OllamaBackend, create_backend
 from subcortex.backends.base import conservative_prompt_tokens
+from subcortex.citations import (
+    FINDINGS_INSTRUCTIONS,
+    FINDINGS_SCHEMA,
+    citation_degenerate_reason,
+    verify_findings,
+)
 from subcortex.client_session import ClientSessionLink
 from subcortex.holdout import HOLDOUT, arm_for
 from subcortex.config import SubcortexConfig
 from subcortex.files import build_prompt_with_files, load_files_from_specs
 from subcortex.hardware import discover_hardware
 from subcortex.models import (
-    SKIP_REASON_CODES,
+    FEEDBACK_EVENTS,
     BackendError,
     BackendTimeoutError,
     ContextOverflowError,
@@ -34,6 +41,19 @@ from subcortex.models import (
     is_inspection_workload,
 )
 from subcortex.telemetry import TelemetryStore
+
+
+_NOT_FOR_CODE = ("embed", "vl", "vision", "llava", "clip", "whisper", "rerank")
+
+
+def cold_model_rank(name: str) -> tuple[int, str]:
+    """Order for picking a model when none is loaded: code models first, then general text
+    models; vision, embedding and speech models last. Lower sorts first."""
+    low = name.lower()
+    parts = set(low.replace(":", "-").replace(".", "-").replace("_", "-").split("-"))
+    if any(tag in parts or low.startswith(tag) for tag in _NOT_FOR_CODE):
+        return (2, low)
+    return (0 if "code" in low else 1, low)
 
 
 class SubcortexService:
@@ -106,7 +126,7 @@ class SubcortexService:
             )
             return warm_sorted[0].name
         if models:
-            return models[0].name
+            return min(models, key=lambda m: cold_model_rank(m.name)).name
         return None
 
     def delegation_arm(self) -> tuple[str, str | None]:
@@ -114,8 +134,12 @@ class SubcortexService:
         client_sid, _ = self.resolve_client_session()
         return arm_for(client_sid, self.config.holdout_rate), client_sid
 
-    def get_local_capabilities(self) -> dict[str, Any]:
-        """Discover local hardware, models, warm/cold state, and rolling telemetry performance."""
+    def inventory(self) -> dict[str, Any]:
+        """Full inventory: hardware, every model with warm/cold state and rolling performance.
+
+        The MCP `capabilities` tool returns a compact envelope built from this; the CLI and the
+        dashboard show it whole.
+        """
         hardware = discover_hardware(self.config.backend_url)
         vram_total_mb = self._extract_vram_total_mb(hardware)
         self._vram_total_mb_cache = vram_total_mb
@@ -150,7 +174,7 @@ class SubcortexService:
                 "arm": arm,
                 "reason": (
                     "This session is in the randomized holdout: do the work yourself and do not "
-                    "call run_local_llm. Holdout sessions measure what delegation changes."
+                    "call ask. Holdout sessions measure what delegation changes."
                     if arm == HOLDOUT
                     else None
                 ),
@@ -214,17 +238,17 @@ class SubcortexService:
         except BackendError:
             pass
 
-        # Otherwise fall back to the first advertised model.
+        # Otherwise the best cold candidate: code models before general or vision models.
         models = backend.list_models()
         if models:
-            return models[0].name
+            return min(models, key=lambda m: cold_model_rank(m.name)).name
 
         raise ModelNotFoundError(
             "No local model specified and no models are available on the configured backend. "
             "Pass `model` explicitly or configure SUBCORTEX_DEFAULT_MODEL."
         )
 
-    def run_local_llm(
+    def delegate(
         self,
         *,
         instruction: str,
@@ -237,8 +261,12 @@ class SubcortexService:
         max_tokens: int | None = None,
         include_line_numbers: bool = True,
         snap_to_symbols: bool = True,
+        call_key: str | None = None,
     ) -> dict[str, Any]:
-        """Execute a generic local LLM delegation call with pass-by-reference file reading and telemetry."""
+        """Run one local model call over files read by reference, with full telemetry.
+
+        The engine under the MCP `ask` tool, which adds refs, output modes, refusals and caching.
+        """
         if not isinstance(instruction, str) or not instruction.strip():
             raise SubcortexError(
                 "`instruction` must be a non-empty string.", error_type="invalid_argument"
@@ -260,8 +288,14 @@ class SubcortexService:
         instruction_hash = compute_instruction_hash(instruction_clean)
         collapsed = " ".join(instruction_clean.split())
         instruction_preview = (collapsed[:177] + "...") if len(collapsed) > 180 else collapsed
-        if isinstance(output_format, dict):
-            output_format_label: str | None = "json_schema"
+        # "findings": schema-bound, citation-checked output. The model gets a JSON Schema and
+        # quoting rules; every finding is checked against the lines subcortex sent it.
+        findings_mode = isinstance(output_format, str) and output_format.strip().lower() == "findings"
+        if findings_mode:
+            include_line_numbers = True  # citations need the numbers
+            output_format_label: str | None = "findings"
+        elif isinstance(output_format, dict):
+            output_format_label = "json_schema"
         elif isinstance(output_format, str) and output_format.strip():
             output_format_label = output_format.strip()[:60]
         else:
@@ -345,9 +379,11 @@ class SubcortexService:
             user_prompt = build_prompt_with_files(
                 instruction.strip(),
                 loaded_files,
-                output_format=output_format,
+                output_format=None if findings_mode else output_format,
                 include_line_numbers=bool(include_line_numbers),
             )
+            if findings_mode:
+                user_prompt += "\n\n" + FINDINGS_INSTRUCTIONS
             messages.append({"role": "user", "content": user_prompt})
 
             # 4. Pre-flight context-window gate (fail fast before Ollama silent truncation)
@@ -396,9 +432,10 @@ class SubcortexService:
             request = InferenceRequest(
                 model=target_model,
                 messages=messages,
-                temperature=temperature,
+                temperature=temperature if temperature is not None else self.config.temperature,
+                seed=self.config.seed,
                 max_tokens=effective_max_tokens,
-                output_format=output_format,
+                output_format=FINDINGS_SCHEMA if findings_mode else output_format,
                 timeout_seconds=self.config.timeout_seconds,
                 keep_alive=self.config.keep_alive or None,
                 # The window the gate above budgeted against; Ollama runs at exactly this size.
@@ -454,6 +491,16 @@ class SubcortexService:
             )
             raise
 
+        citation_report: dict[str, Any] | None = None
+        if findings_mode:
+            citation_report = verify_findings(result.content, loaded_files.chunks)
+            # Only verified findings go back to the cloud; dropped ones are listed, not returned.
+            result.content = json.dumps({"findings": citation_report["findings"]}, ensure_ascii=False)
+            if citation_report["dropped"]:
+                warnings.append(
+                    f"Dropped {len(citation_report['dropped'])} of {citation_report['total']} findings "
+                    "whose quotes did not check out against the cited lines."
+                )
         bytes_returned = len(result.content.encode("utf-8"))
         estimated_cost = ref_pricing.estimate_cost(result.prompt_tokens, result.completion_tokens)
         returned_tokens = (
@@ -482,8 +529,12 @@ class SubcortexService:
         degenerate_output, degenerate_reason = detect_degenerate_output(
             result.content,
             result.completion_tokens,
-            output_format=output_format,
+            output_format=FINDINGS_SCHEMA if findings_mode else output_format,
         )
+        if citation_report is not None and not degenerate_output:
+            cite_reason = citation_degenerate_reason(citation_report)
+            if cite_reason:
+                degenerate_output, degenerate_reason = True, cite_reason
         if degenerate_output:
             warnings.append(
                 f"Degenerate output detected ({degenerate_reason}: {result.completion_tokens} tokens, "
@@ -547,10 +598,23 @@ class SubcortexService:
                 file_bytes=file_bytes,
                 num_ctx=eff_ctx,
                 num_ctx_source=ctx_source,
+                citations_total=citation_report["total"] if citation_report else None,
+                citations_verified=citation_report["verified"] if citation_report else None,
+                call_key=call_key,
             )
         )
 
+        response_extra: dict[str, Any] = {}
+        if citation_report is not None:
+            response_extra["citations"] = {
+                "parsed": citation_report["parsed"],
+                "total": citation_report["total"],
+                "verified": citation_report["verified"],
+                "verified_rate": citation_report["verified_rate"],
+                "dropped": citation_report["dropped"],
+            }
         return {
+            **response_extra,
             "response": result.content,
             "model": result.model,
             "backend_type": backend.backend_type,
@@ -603,58 +667,85 @@ class SubcortexService:
             "warnings": warnings,
         }
 
-    def record_delegation_skip(
+    def feedback(
         self,
         *,
-        reason_code: str,
-        task_tag: str | None = None,
-        candidate_files: list[str] | None = None,
-        note: str | None = None,
+        event: Any,
+        reason_code: Any,
+        call_ids: Any = None,
+        files: Any = None,
+        task_class: Any = None,
+        note: Any = None,
     ) -> dict[str, Any]:
-        """Record why a subtask was intentionally kept in the cloud instead of delegated."""
-        clean_reason = reason_code.strip().lower() if isinstance(reason_code, str) else ""
-        if clean_reason not in SKIP_REASON_CODES:
+        """v2 `feedback`: accept, reject or escalate ask results by call_id, or record a skip.
+
+        Reason codes are a closed set per event (models.FEEDBACK_EVENTS). reject / escalate zero
+        the named calls' success in the ledger; accept counts toward strict success; skip records
+        work deliberately kept in the cloud.
+        """
+        ev = event.strip().lower() if isinstance(event, str) else ""
+        if ev not in FEEDBACK_EVENTS:
             raise SubcortexError(
-                f"Invalid reason_code '{reason_code}'. Must be one of: {', '.join(SKIP_REASON_CODES)}.",
+                f"`event` must be one of: {', '.join(FEEDBACK_EVENTS)}.", error_type="invalid_argument"
+            )
+        rc = reason_code.strip().lower() if isinstance(reason_code, str) else ""
+        if rc not in FEEDBACK_EVENTS[ev]:
+            raise SubcortexError(
+                f"reason_code for '{ev}' must be one of: {', '.join(FEEDBACK_EVENTS[ev])}.",
                 error_type="invalid_argument",
             )
-        clean_tag = task_tag.strip() if isinstance(task_tag, str) and task_tag.strip() else None
-        clean_files: list[str] = []
-        if candidate_files is not None:
-            if not isinstance(candidate_files, list):
-                raise SubcortexError(
-                    "`candidate_files` must be an array of strings.",
-                    error_type="invalid_argument",
-                )
-            for item in candidate_files[:50]:
-                if isinstance(item, str) and item.strip():
-                    clean_files.append(item.strip()[:300])
+
+        def str_list(value: Any, name: str, cap: int) -> list[str]:
+            if value is None:
+                return []
+            if not isinstance(value, list):
+                raise SubcortexError(f"`{name}` must be an array of strings.", error_type="invalid_argument")
+            return [v.strip()[:300] for v in value[:cap] if isinstance(v, str) and v.strip()]
+
+        keys = str_list(call_ids, "call_ids", 50)
+        clean_files = str_list(files, "files", 50)
+        if ev != "skip" and not keys:
+            raise SubcortexError(f"'{ev}' needs the call_ids it judges.", error_type="invalid_argument")
+        clean_class = task_class.strip()[:60] if isinstance(task_class, str) and task_class.strip() else None
         clean_note = note.strip()[:500] if isinstance(note, str) and note.strip() else None
+        known = self.telemetry.known_call_keys(keys)
 
         now_epoch = time.time()
-        now_iso = datetime.fromtimestamp(now_epoch, tz=timezone.utc).isoformat()
-        row_id = self.telemetry.record_skip(
-            DelegationSkipRecord(
-                session_id=self.session_id,
-                timestamp=now_iso,
-                created_at=now_epoch,
-                reason_code=clean_reason,
-                task_tag=clean_tag,
-                candidate_files=clean_files,
-                note=clean_note,
+        skip_id: int | None = None
+        if ev == "skip":
+            skip_id = self.telemetry.record_skip(
+                DelegationSkipRecord(
+                    session_id=self.session_id,
+                    timestamp=datetime.fromtimestamp(now_epoch, tz=timezone.utc).isoformat(),
+                    created_at=now_epoch,
+                    reason_code=rc,
+                    task_tag=clean_class,
+                    candidate_files=clean_files,
+                    note=clean_note,
+                )
             )
+        row_id = self.telemetry.record_feedback(
+            session_id=self.session_id,
+            created_at=now_epoch,
+            event=ev,
+            reason_code=rc,
+            call_keys=keys,
+            files=clean_files,
+            task_class=clean_class,
+            note=clean_note,
+            skip_id=skip_id,
         )
-        return {
-            "recorded": True,
-            "id": row_id,
-            "session_id": self.session_id,
-            "reason_code": clean_reason,
-            "task_tag": clean_tag,
-            "candidate_files": clean_files,
-            "note": clean_note,
-        }
+        out: dict[str, Any] = {"recorded": True, "id": row_id, "event": ev, "reason_code": rc}
+        if keys:
+            out["matched_calls"] = len(known)
+            unknown = [k for k in keys if k not in known]
+            if unknown:
+                out["unknown_call_ids"] = unknown
+        if skip_id is not None:
+            out["skip_id"] = skip_id
+        return out
 
-    def get_local_llm_stats(
+    def telemetry_stats(
         self,
         *,
         period: str = "session",
@@ -746,6 +837,49 @@ class SubcortexService:
         except Exception:
             return
 
+    def ask(self, **kwargs: Any) -> dict[str, Any]:
+        """v2 `ask`: see subcortex.ask.run_ask."""
+        from subcortex.ask import run_ask
+
+        return run_ask(self, **kwargs)
+
+    def capabilities(self) -> dict[str, Any]:
+        """v2 `capabilities` envelope: see subcortex.capabilities."""
+        from subcortex.capabilities import build_capabilities
+
+        return build_capabilities(self)
+
+    def stats(self, *, window: Any = "session", by: Any = None, baseline: Any = "both") -> dict[str, Any]:
+        """v2 `stats`: the outcome ledger (without per-call rows) and, when client telemetry
+        exists, the holdout comparison of cost per outcome."""
+        from subcortex.ledger import GROUP_BY, WINDOW_SECONDS
+
+        win = str(window or "session")
+        if win not in {"session", *WINDOW_SECONDS}:
+            raise SubcortexError(
+                f"`window` must be session or one of {', '.join(WINDOW_SECONDS)}.", error_type="invalid_argument"
+            )
+        if by is not None and by not in GROUP_BY:
+            raise SubcortexError(f"`by` must be one of {', '.join(GROUP_BY)}.", error_type="invalid_argument")
+        base = str(baseline or "both").upper()
+        if base not in {"B1", "B2", "BOTH"}:
+            raise SubcortexError("`baseline` must be B1, B2 or both.", error_type="invalid_argument")
+        client_sid, _ = self.resolve_client_session()
+        report = self.get_outcome_ledger(window=win, by=by, client_session_id=client_sid if win == "session" else None)
+        report.pop("calls", None)
+        if base != "BOTH":
+            drop = "B2" if base == "B1" else "B1"
+            for part in [report.get("totals") or {}, *(report.get("groups") or [])]:
+                part.pop(drop, None)
+            report.get("baselines", {}).pop(drop, None)
+        if win != "session":
+            from subcortex.outcomes import build_outcomes_report
+
+            outcomes = build_outcomes_report(self.telemetry, self.config, window=win)
+            if outcomes["sessions"]:
+                report["outcomes"] = {"arms": outcomes["arms"], "comparison": outcomes["comparison"]}
+        return report
+
     def get_outcome_ledger(
         self,
         *,
@@ -764,10 +898,10 @@ class SubcortexService:
             client_session_id=client_session_id,
         )
 
-    def get_file_outline(self, *, file_paths: list[str | dict[str, Any]] | None) -> dict[str, Any]:
+    def outline_files(self, file_paths: list[str | dict[str, Any]] | None) -> dict[str, Any]:
         """Symbols with line ranges for each file. Deterministic; no model is called.
 
-        Paths go through the same sandbox as run_local_llm. A `path:start-end` entry limits the
+        Paths go through the same sandbox as ask. A `path:start-end` entry limits the
         result to symbols overlapping that range.
         """
         if not file_paths:
@@ -816,7 +950,9 @@ class SubcortexService:
                     ],
                 }
             )
-        result: dict[str, Any] = {"files": files, "warnings": loaded.warnings}
+        result: dict[str, Any] = {"files": files}
+        if loaded.warnings:
+            result["warnings"] = loaded.warnings
         if missing_grammar:
             result["install_hint"] = slicer.availability()["install_hint"]
         return result

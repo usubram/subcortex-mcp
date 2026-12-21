@@ -315,7 +315,7 @@ def _run_capabilities(args: argparse.Namespace) -> int:
     config = load_config(config_path=args.config)
     service = SubcortexService(config)
     try:
-        caps = service.get_local_capabilities()
+        caps = service.inventory()
     finally:
         service.close()
 

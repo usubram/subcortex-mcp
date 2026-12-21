@@ -135,7 +135,7 @@ class ServiceTests(unittest.TestCase):
         return "\n".join(m["content"] for m in self.ollama.last_chat_payload["messages"])
 
     def test_run_local_llm_snaps_slice_to_whole_method(self) -> None:
-        out = self.service.run_local_llm(instruction="Explain.", model="qwen2.5-coder:7b",
+        out = self.service.delegate(instruction="Explain.", model="qwen2.5-coder:7b",
                                          file_paths=[f"{self.tmp}/store.py:10-11"])
         prompt = self._sent_prompt()
         self.assertIn("def get(self, key):", prompt)
@@ -144,21 +144,21 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(any("Expanded store.py:10-11 to 8-12" in w for w in out["warnings"]), out["warnings"])
 
     def test_snap_can_be_turned_off(self) -> None:
-        out = self.service.run_local_llm(instruction="Explain.", model="qwen2.5-coder:7b",
+        out = self.service.delegate(instruction="Explain.", model="qwen2.5-coder:7b",
                                          file_paths=[f"{self.tmp}/store.py:10-11"], snap_to_symbols=False)
         self.assertNotIn("def get(self, key):", self._sent_prompt())
         self.assertFalse(any("Expanded" in w for w in out["warnings"]))
 
-    def test_outline_tool_over_mcp(self) -> None:
+    def test_outline_via_ask_over_mcp(self) -> None:
         handler = MCPProtocolHandler(self.service)
-        listed, _ = handler.handle_payload({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-        self.assertIn("get_file_outline", [t["name"] for t in listed["result"]["tools"]])
         response, _ = handler.handle_payload({
             "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": {"name": "get_file_outline", "arguments": {"file_paths": [f"{self.tmp}/store.py:9-15"]}},
+            "params": {"name": "ask", "arguments": {"refs": [f"{self.tmp}/store.py:9-15"],
+                                                    "instruction": "outline", "output": "outline"}},
         })
         self.assertFalse(response["result"]["isError"])
         body = json.loads(response["result"]["content"][0]["text"])
+        self.assertEqual((body["status"], body["output"]), ("ok", "outline"))
         f = body["files"][0]
         self.assertEqual((f["path"], f["language"], f["lines"]), ("store.py", "python", 22))
         self.assertEqual([s["name"] for s in f["symbols"]], ["Store", "Store.get", "Store._load"])
@@ -166,10 +166,10 @@ class ServiceTests(unittest.TestCase):
 
     def test_outline_respects_sandbox(self) -> None:
         with self.assertRaises(PathSandboxError):
-            self.service.get_file_outline(file_paths=["/etc/hostname"])
+            self.service.outline_files(["/etc/hostname"])
 
     def test_capabilities_report_slicer(self) -> None:
-        caps = self.service.get_local_capabilities()
+        caps = self.service.inventory()
         self.assertIn(caps["slicer"]["languages"]["python"], {slicer.AST, slicer.TREE_SITTER})
 
 

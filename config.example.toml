@@ -25,9 +25,12 @@ default_max_tokens = 1024
 max_output_tokens = 4096
 
 [security]
-# Directories allowed for pass-by-reference `file_paths` reads.
+# Directories allowed for `ask` refs (read from disk by subcortex).
 # Empty list defaults to the server's current working directory.
 allowed_dirs = []
+# "local_only": `ask` refuses (code `policy`) unless the inference backend runs on this host.
+# "lan_ok": a backend elsewhere on the network is allowed.
+data_policy = "local_only"
 # Maximum bytes read from any single file (default 512 KiB)
 max_file_bytes = 524288
 # Maximum combined bytes read across all files in one call (default 2 MiB)
@@ -40,6 +43,9 @@ context_utilization_limit = 0.90
 [telemetry]
 # Path to SQLite telemetry database (defaults to ~/.local/share/subcortex/telemetry.db)
 # db_path = "~/.local/share/subcortex/telemetry.db"
+# Identical `ask` calls (same arguments, same file contents) within this many seconds return the
+# stored result without calling the model. 0 disables the cache.
+ask_cache_ttl_seconds = 3600
 # Reference cloud model used to estimate avoided cloud API cost
 reference_model = "claude-sonnet-4-6"
 # Lookback window (seconds) for rework heuristics (overlapping files / repeated task_tag)

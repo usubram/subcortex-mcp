@@ -8,15 +8,43 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+# v2 `feedback` reason codes: a closed set per event.
 SKIP_REASON_CODES: tuple[str, ...] = (
+    "no_verify_profile",
+    "ctx_exceeded",
+    "latency_budget",
+    "ineligible_class",
+    "small_edit",
+    "needs_cross_file_reasoning",
+    "already_in_context",
+    "policy",
+)
+REJECT_REASON_CODES: tuple[str, ...] = (
+    "bad_citation",
+    "wrong_change",
+    "incomplete",
+    "verify_gap",
+    "too_slow",
+)
+ACCEPT_REASON_CODES: tuple[str, ...] = ("used_as_is", "used_with_edits")
+FEEDBACK_EVENTS: dict[str, tuple[str, ...]] = {
+    "accept": ACCEPT_REASON_CODES,
+    "reject": REJECT_REASON_CODES,
+    "escalate": REJECT_REASON_CODES,
+    "skip": SKIP_REASON_CODES,
+}
+# v0.1 skip codes still found in older databases; read, never written.
+LEGACY_SKIP_REASON_CODES: tuple[str, ...] = (
     "model_too_small",
     "context_too_large",
-    "already_in_context",
     "direct_edit_faster",
     "out_of_sandbox",
     "high_complexity",
     "prior_low_quality",
 )
+
+ASK_OUTPUT_MODES: tuple[str, ...] = ("answer", "summary", "findings", "outline")
+REFUSAL_CODES: tuple[str, ...] = ("ctx_exceeded", "latency_budget", "ineligible", "policy", "holdout")
 
 GENERATION_TASK_TAGS: frozenset[str] = frozenset(
     {
@@ -296,6 +324,7 @@ class ModelInfo:
             "effective_context_source": self.effective_context_source,
             "family": self.family,
             "format": self.format,
+            "digest": self.digest,
             "size_mb": round(self.size_bytes / (1024 * 1024), 1)
             if self.size_bytes is not None
             else None,
@@ -417,6 +446,7 @@ class InferenceRequest:
     max_tokens: int | None = None
     output_format: str | dict[str, Any] | None = None
     timeout_seconds: float = 120.0
+    seed: int | None = None
     keep_alive: str | None = None
     # Context window to run at. The Ollama backend sends it as options.num_ctx; backends
     # that cannot set it per request ignore it.
@@ -485,6 +515,11 @@ class DelegationRecord:
     file_bytes: dict[str, int] = field(default_factory=dict)
     num_ctx: int | None = None
     num_ctx_source: str | None = None
+    # output_format="findings": findings returned by the model, and how many passed the quote check.
+    citations_total: int | None = None
+    citations_verified: int | None = None
+    # v2 ask call_id: hash of the arguments and the content of every file read.
+    call_key: str | None = None
 
 
 @dataclass(slots=True)

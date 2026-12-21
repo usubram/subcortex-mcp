@@ -1,6 +1,6 @@
 """Phase 0 outcome ledger: per-call net cost avoided (N), time value (Θ) and their sum.
 
-Implements the proposal's Telemetry section for the v0.1 read path (`run_local_llm`):
+Implements the proposal's Telemetry section for the read path (`ask`):
 
     G   = R · p_in                                   gross cost avoided (B1: frontier inline)
     O   = S · p_out + L · p_in + e + g · t_gpu        overhead
@@ -43,9 +43,12 @@ from subcortex.client_telemetry import session_rates
 from subcortex.config import SubcortexConfig
 from subcortex.telemetry import TelemetryStore, _parse_file_spec, _parse_files_json
 
-# Bytes of `run_local_llm` JSON envelope around the model's answer (usage, performance, roi,
+# Bytes of v0.1 `run_local_llm` JSON envelope around the model's answer (usage, performance, roi,
 # quality fields), measured on v0.1's payload. Only used for rows recorded before tool_io.
 LEGACY_RESULT_ENVELOPE_BYTES = 1150
+# Bytes of the v2 `ask` envelope around the answer (call_id, status, model, tokens, latency),
+# compact JSON, measured. Used for ask calls made outside MCP, where tool_io is not recorded.
+ASK_RESULT_ENVELOPE_BYTES = 200
 # JSON keys and punctuation around `instruction` and `file_paths` in a v0.1 call's arguments.
 LEGACY_ARGS_OVERHEAD_BYTES = 60
 LEGACY_ERROR_RESULT_BYTES = 300
@@ -146,6 +149,9 @@ class LedgerCall:
     finish_reason: str | None
     stored_degenerate: bool
     stored_degenerate_reason: str | None
+    citations_total: int | None
+    citations_verified: int | None
+    call_key: str | None
     args_bytes: int
     result_bytes: int
     blocked_seconds: float
@@ -155,6 +161,8 @@ class LedgerCall:
     superseded_by: int | None = None
     retry_of: int | None = None
     escalated_by_skip: int | None = None
+    rejected_by: str | None = None  # v2 feedback: "reject:<reason>" or "escalate:<reason>"
+    accepted: bool = False
     escalation_overhead_usd: float = 0.0
 
 
@@ -191,7 +199,9 @@ def _call_from_row(row: Any, native_hook_installed: bool) -> LedgerCall:
         prov["L"] = "estimated"
     else:
         if status == "ok":
-            result_bytes = int(row["bytes_returned_to_cloud"] or 0) + LEGACY_RESULT_ENVELOPE_BYTES
+            v2_ask = "call_key" in row.keys() and row["call_key"]
+            overhead = ASK_RESULT_ENVELOPE_BYTES if v2_ask else LEGACY_RESULT_ENVELOPE_BYTES
+            result_bytes = int(row["bytes_returned_to_cloud"] or 0) + overhead
         else:
             result_bytes = LEGACY_ERROR_RESULT_BYTES
         prov["L"] = "legacy"
@@ -228,6 +238,9 @@ def _call_from_row(row: Any, native_hook_installed: bool) -> LedgerCall:
         finish_reason=(row["finish_reason"] if "finish_reason" in keys else None),
         stored_degenerate=bool(row["degenerate_output"]) if "degenerate_output" in keys else False,
         stored_degenerate_reason=row["degenerate_reason"] if "degenerate_reason" in keys else None,
+        citations_total=row["citations_total"] if "citations_total" in keys else None,
+        citations_verified=row["citations_verified"] if "citations_verified" in keys else None,
+        call_key=row["call_key"] if "call_key" in keys else None,
         args_bytes=args_bytes,
         result_bytes=result_bytes,
         blocked_seconds=blocked,
@@ -241,7 +254,7 @@ def _degenerate_reason(c: LedgerCall) -> str | None:
         return None
     if c.stored_degenerate:
         return c.stored_degenerate_reason or "degenerate"
-    structured = str(c.output_format or "").strip().lower() in {"json", "json_schema"}
+    structured = str(c.output_format or "").strip().lower() in {"json", "json_schema", "findings"}
     if not structured and 0 <= c.completion_tokens < DEGENERATE_COMPLETION_FLOOR and c.bytes_returned < 40:
         return "tiny_completion"
     if (c.finish_reason or "").lower() == "length":
@@ -272,6 +285,30 @@ def _mark_retries(calls: list[LedgerCall], window_s: float, threshold: float) ->
                     prev.superseded_by = cur.call_id
                     cur.retry_of = prev.call_id
                     break
+
+
+def _apply_feedback(calls: list[LedgerCall], feedback: list[Any]) -> None:
+    """v2 `feedback` names calls by call_id, so it attaches exactly; no file guessing.
+
+    reject / escalate zero the call's success; accept marks it accepted (strict success).
+    A later event on the same call wins.
+    """
+    by_key: dict[str, list[LedgerCall]] = defaultdict(list)
+    for c in calls:
+        if c.call_key:
+            by_key[c.call_key].append(c)
+    for fb in feedback:
+        event = str(fb["event"])
+        if event not in {"accept", "reject", "escalate"}:
+            continue
+        for key in _parse_files_json(fb["call_keys_json"]):
+            for c in by_key.get(key, []):
+                if c.created_at > float(fb["created_at"]):
+                    continue  # feedback cannot judge a call made after it
+                if event == "accept":
+                    c.accepted, c.rejected_by = True, None
+                else:
+                    c.accepted, c.rejected_by = False, f"{event}:{fb['reason_code']}"
 
 
 def _mark_escalations(
@@ -375,6 +412,7 @@ def build_ledger_report(
     calls = [_call_from_row(r, native_hook_installed) for r in data["calls"]]
     _mark_retries(calls, float(config.retry_window_seconds), config.retry_path_jaccard)
     _mark_escalations(calls, list(data["skips"]), bpt=bpt, p_out=b1.output_per_1m)
+    _apply_feedback(calls, list(data.get("feedback") or []))
 
     # Restrict to the requested window/session after cross-call marking.
     if window == "session":
@@ -401,6 +439,8 @@ def build_ledger_report(
         failed_by: str | None = None
         if c.status != "ok":
             failed_by = f"status:{c.error_type or c.status}"
+        elif c.rejected_by:
+            failed_by = c.rejected_by
         elif c.degenerate_reason:
             failed_by = f"degenerate:{c.degenerate_reason}"
         elif c.superseded_by is not None:
@@ -465,6 +505,8 @@ def build_ledger_report(
         rows.append(
             {
                 "call_id": c.call_id,
+                "call_key": c.call_key,
+                "accepted": c.accepted,
                 "at": datetime.fromtimestamp(c.created_at, tz=timezone.utc).isoformat(),
                 "session": c.group,
                 "linked_to_client_session": c.linked,
@@ -473,6 +515,11 @@ def build_ledger_report(
                 "kind": "read",
                 "s": s,
                 "failed_by": failed_by,
+                "citations": (
+                    {"total": c.citations_total, "verified": c.citations_verified}
+                    if c.citations_total is not None
+                    else None
+                ),
                 "retry_of": c.retry_of,
                 "tokens": {"S": round(S, 1), "L": round(L, 1), "R": round(R, 1), "A": round(A, 1)},
                 "compression": round(R / L, 2) if L > 0 else None,
@@ -511,7 +558,8 @@ def build_ledger_report(
             "successes": ok,
             "success_rate": round(ok / n, 4) if n else None,
             "success_lb95": _r6(wilson_lower_bound(ok, n)),
-            "strict_success_rate": None,  # needs explicit accepts (v2 `feedback` tool)
+            # Successes the agent also explicitly accepted through `feedback`.
+            "strict_success_rate": round(sum(1 for r in items if r["s"] and r["accepted"]) / n, 4) if n else None,
             "blocked_seconds": round(sum(r["seconds"]["W_blk"] for r in items), 3),
             "bloat_calls": sum(1 for r in items if r["context_bloat"]),
             "B1": {

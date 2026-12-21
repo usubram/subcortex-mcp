@@ -156,6 +156,10 @@ class SubcortexConfig:
     timeout_seconds: float = 120.0
     keep_alive: str = ""
     default_num_ctx: int | None = None
+    # Sampling for every local call. None leaves the runtime default (Ollama: 0.8, unseeded).
+    # temperature 0 with a fixed seed makes a model's output reproducible on the same hardware.
+    temperature: float | None = None
+    seed: int | None = None
     default_max_tokens: int = 1024
     max_output_tokens: int = 4096
 
@@ -169,6 +173,8 @@ class SubcortexConfig:
     # Paths & Telemetry
     config_path: Path = field(default_factory=lambda: xdg_config_dir() / "config.toml")
     db_path: Path = field(default_factory=lambda: xdg_data_dir() / "telemetry.db")
+    # Measured local-model accuracy per kind of work (see subcortex.calibration).
+    calibration_path: Path = field(default_factory=lambda: xdg_data_dir() / "calibration.json")
     reference_model: str = "claude-sonnet-4-6"
     pricing_table: dict[str, ModelPricing] = field(
         default_factory=lambda: dict(DEFAULT_PRICING_TABLE)
@@ -192,6 +198,12 @@ class SubcortexConfig:
     retry_path_jaccard: float = 0.5
     # Share of client sessions randomly held out with delegation off (0 = no holdout).
     holdout_rate: float = 0.0
+    # "local_only": ask refuses (code `policy`) when the inference backend is not on this host.
+    # "lan_ok": a backend elsewhere on the network is allowed.
+    data_policy: str = "local_only"
+    # An identical ask (same arguments, same file contents) within this many seconds returns
+    # the stored result instead of calling the model again. 0 disables the cache.
+    ask_cache_ttl_seconds: float = 3600.0
     otel_host: str = "127.0.0.1"
     otel_port: int = 4318
 
@@ -243,6 +255,8 @@ class SubcortexConfig:
                 "timeout_seconds": self.timeout_seconds,
                 "keep_alive": self.keep_alive or None,
                 "default_num_ctx": self.default_num_ctx,
+                "temperature": self.temperature,
+                "seed": self.seed,
                 "default_max_tokens": self.default_max_tokens,
                 "max_output_tokens": self.max_output_tokens,
             },
@@ -266,6 +280,8 @@ class SubcortexConfig:
                 "rework_window_seconds": self.rework_window_seconds,
                 "rolling_perf_window": self.rolling_perf_window,
                 "cache_ttl_risk_seconds": self.cache_ttl_risk_seconds,
+                "data_policy": self.data_policy,
+                "ask_cache_ttl_seconds": self.ask_cache_ttl_seconds,
             },
             "ledger": {
                 "engineer_cost_per_hour": self.engineer_cost_per_hour,
@@ -348,6 +364,14 @@ def load_config(
     raw_num_ctx = pick("SUBCORTEX_DEFAULT_NUM_CTX", sec_backend, "default_num_ctx", None)
     parsed_num_ctx = _parse_int(raw_num_ctx, 0)
     default_num_ctx: int | None = parsed_num_ctx if parsed_num_ctx > 0 else None
+    raw_temp = pick("SUBCORTEX_TEMPERATURE", sec_backend, "temperature", None)
+    temperature: float | None = None
+    if raw_temp is not None and str(raw_temp).strip() != "":
+        temperature = min(2.0, max(0.0, _parse_float(raw_temp, 0.0)))
+    raw_seed = pick("SUBCORTEX_SEED", sec_backend, "seed", None)
+    seed: int | None = None
+    if raw_seed is not None and str(raw_seed).strip() != "":
+        seed = _parse_int(raw_seed, 0)
 
     default_max_tokens = max(
         1,
@@ -392,6 +416,9 @@ def load_config(
     default_db = xdg_data_dir(env) / "telemetry.db"
     db_path_raw = pick("SUBCORTEX_DB_PATH", sec_telemetry, "db_path", str(default_db))
     db_path = Path(str(db_path_raw)).expanduser()
+    calibration_raw = pick("SUBCORTEX_CALIBRATION_PATH", sec_telemetry, "calibration_path",
+                           str(xdg_data_dir(env) / "calibration.json"))
+    calibration_path = Path(str(calibration_raw)).expanduser()
 
     reference_model = str(
         pick("SUBCORTEX_REFERENCE_MODEL", sec_telemetry, "reference_model", "claude-sonnet-4-6")
@@ -435,6 +462,14 @@ def load_config(
             pick("SUBCORTEX_CACHE_TTL_RISK_SECONDS", sec_telemetry, "cache_ttl_risk_seconds", 180.0),
             180.0,
         ),
+    )
+
+    data_policy = str(pick("SUBCORTEX_DATA_POLICY", sec_security, "data_policy", "local_only")).strip().lower()
+    if data_policy not in {"local_only", "lan_ok"}:
+        data_policy = "local_only"
+    ask_cache_ttl_seconds = max(
+        0.0,
+        _parse_float(pick("SUBCORTEX_ASK_CACHE_TTL_SECONDS", sec_telemetry, "ask_cache_ttl_seconds", 3600.0), 3600.0),
     )
 
     def ledger_float(env_key: str, key: str, default: float, lo: float = 0.0) -> float:
@@ -494,6 +529,8 @@ def load_config(
         timeout_seconds=timeout_seconds,
         keep_alive=keep_alive,
         default_num_ctx=default_num_ctx,
+        temperature=temperature,
+        seed=seed,
         default_max_tokens=default_max_tokens,
         max_output_tokens=max_output_tokens,
         allowed_dirs=allowed_dirs,
@@ -503,12 +540,15 @@ def load_config(
         context_utilization_limit=context_utilization_limit,
         config_path=resolved_config_path,
         db_path=db_path,
+        calibration_path=calibration_path,
         reference_model=reference_model,
         pricing_table=pricing_table,
         price_override=price_override,
         rework_window_seconds=rework_window_seconds,
         rolling_perf_window=rolling_perf_window,
         cache_ttl_risk_seconds=cache_ttl_risk_seconds,
+        data_policy=data_policy,
+        ask_cache_ttl_seconds=ask_cache_ttl_seconds,
         engineer_cost_per_hour=engineer_cost_per_hour,
         cloud_bytes_per_token=cloud_bytes_per_token,
         baseline_worker_model=baseline_worker_model,
