@@ -299,13 +299,13 @@ class OllamaBackend(InferenceBackend):
     def chat_stream(self, request: InferenceRequest) -> InferenceResult:
         # Check warm state before invoking so we can flag cold starts accurately.
         was_warm = False
+        loaded_digest = ""
         try:
             loaded = self.get_loaded_models()
-            was_warm = (
-                request.model in loaded
-                or f"{request.model}:latest" in loaded
-                or any(k.split(":")[0] == request.model for k in loaded)
-            )
+            matched = _match_loaded_model(request.model, loaded)
+            if matched is not None:
+                was_warm = True
+                loaded_digest = matched.digest or ""
         except BackendError:
             pass
 
@@ -314,6 +314,12 @@ class OllamaBackend(InferenceBackend):
             "messages": request.messages,
             "stream": True,
         }
+        show_data = self._get_show_metadata(request.model, loaded_digest)
+        caps = show_data.get("capabilities")
+        if isinstance(caps, list) and "thinking" in caps:
+            # Subcortex budgets num_predict tightly for structured JSON/concise replies and
+            # discards thinking tokens; disable thinking so hybrid models don't starve content.
+            payload["think"] = False
         options: dict[str, Any] = {}
         if request.temperature is not None:
             options["temperature"] = request.temperature

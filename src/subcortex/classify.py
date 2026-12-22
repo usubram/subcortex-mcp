@@ -149,6 +149,7 @@ def run(service: "SubcortexService", spec: Spec, items: list[tuple[str, str]], c
         instruction: str, key: str, task_class: str | None, model: str | None) -> dict[str, Any]:
     labels: dict[str, str] = {}
     raws: list[dict[str, Any]] = []
+    first_row: list[int] = []
 
     def ask(batch: list[tuple[str, str]], tag: str) -> None:
         ids = [i for i, _ in batch]
@@ -156,6 +157,8 @@ def run(service: "SubcortexService", spec: Spec, items: list[tuple[str, str]], c
                                output_format=_schema(spec, ids), task_tag=task_class, model=model,
                                max_tokens=40 + 16 * len(batch), call_key=f"{key}:{tag}")
         raws.append(raw)
+        if not first_row and getattr(service, "last_call_id", None) is not None:
+            first_row.append(service.last_call_id)
         labels.update(_parse(raw, ids, spec))
 
     for n in range(0, len(items), BATCH_SIZE):
@@ -168,9 +171,10 @@ def run(service: "SubcortexService", spec: Spec, items: list[tuple[str, str]], c
     counts: dict[str, int] = {}
     for lab in ordered.values():
         counts[lab] = counts.get(lab, 0) + 1
-    return {
-        "result": {"labels": ordered},
-        "checks": {"items": len(items), "labelled": len(ordered), "retried": retried,
-                   "missing": [i for i, _ in items if i not in labels], "counts": counts},
-        "raws": raws,
-    }
+    checks = {"items": len(items), "labelled": len(ordered), "retried": retried,
+              "missing": [i for i, _ in items if i not in labels], "counts": counts}
+    if first_row and hasattr(service, "telemetry"):
+        # the counts only: ids and labels stay out of telemetry
+        service.telemetry.set_call_checks(first_row[0], {"items": len(items), "labelled": len(ordered),
+                                                         "retried": retried})
+    return {"result": {"labels": ordered}, "checks": checks, "raws": raws}

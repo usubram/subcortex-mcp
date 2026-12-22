@@ -19,22 +19,28 @@ from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from subcortex import classify, extraction, slicer
+from subcortex import audit, classify, extraction, locate, slicer
 from subcortex.capabilities import INSTRUCTION_MAX_CHARS
-from subcortex.files import _assert_in_sandbox, _resolve_base_dir, load_files_from_specs
+from subcortex.files import _assert_in_sandbox, _resolve_base_dir, _resolve_relative, load_files_from_specs
 from subcortex.hardware import is_local_backend_url
 from subcortex.holdout import HOLDOUT
 from subcortex.models import (
     ASK_OUTPUT_MODES,
     BackendError,
     ContextOverflowError,
+    FileReadError,
     SubcortexError,
 )
 
 if TYPE_CHECKING:
     from subcortex.service import SubcortexService
 
-SUMMARY_FORMAT = "A concise summary: short paragraphs or bullet points, no preamble, no restating the task."
+SUMMARY_FORMAT = (
+    "A concise summary in tight, factual bullet points (<= 350 words). "
+    "Cite exact symbol names, line numbers, and file paths; no preamble, no restating the task."
+)
+SUMMARY_CHUNK_MAX_BYTES = 24_000
+SUMMARY_SLICE_LINES = 380
 MAX_DROPPED_DETAIL = 10
 MAX_WARNINGS = 5
 
@@ -49,13 +55,19 @@ def _normalize_output(output: Any) -> tuple[str, dict[str, Any] | None]:
         return "answer", None
     if isinstance(output, str):
         mode = output.strip().lower()
+        if mode == "locate":
+            return "locate", None
         if mode not in ASK_OUTPUT_MODES:
-            raise _invalid(f"`output` must be one of {', '.join(ASK_OUTPUT_MODES)} or {{\"json_schema\": {{...}}}}.")
+            raise _invalid(f"`output` must be one of {', '.join(ASK_OUTPUT_MODES)}, locate or {{\"json_schema\": {{...}}}}.")
         return mode, None
     if isinstance(output, dict) and "fields" in output:
         return "fields", output
     if isinstance(output, dict) and "classify" in output:
         return "classify", output
+    if isinstance(output, dict) and "audit" in output:
+        return "audit", output
+    if isinstance(output, dict) and "locate" in output:
+        return "locate", output
     if isinstance(output, dict):
         schema = output.get("json_schema", output)
         if not isinstance(schema, dict) or not schema:
@@ -79,9 +91,7 @@ def resolve_refs(refs: Any, *, allowed_dirs: list[Path], max_file_bytes: int) ->
             specs.append(ref)
             continue
         path_part, symbol = ref.rsplit("#", 1)
-        candidate = Path(path_part).expanduser()
-        if not candidate.is_absolute():
-            candidate = base / candidate
+        candidate = _resolve_relative(Path(path_part).expanduser(), base, roots)
         resolved = _assert_in_sandbox(candidate, roots, path_part)
         try:
             if resolved.stat().st_size > max_file_bytes:
@@ -136,13 +146,13 @@ def run_ask(
     mode, schema = _normalize_output(output)
     spec = extraction.parse_spec(schema) if mode == "fields" else None
     cspec = classify.parse_spec(schema) if mode == "classify" else None
+    aspec = audit.parse_spec(schema) if mode == "audit" else None
+    lspec = locate.parse_spec(schema if schema is not None else "locate", instruction) if mode == "locate" else None
     if write_to is not None:
         if not isinstance(write_to, str) or not write_to.strip():
             raise _invalid("`write_to` must be the path of the file to write the result to.")
-        if mode not in ("fields", "classify"):
-            raise _invalid("`write_to` writes only checked results: use output `classify` (labels by id) or "
-                           "`fields` (values per record; with `write_shape: \"found\"`, which fields each record "
-                           "has, e.g. which kinds of personal data a document contains).")
+        if mode not in ("fields", "classify", "audit", "locate"):
+            raise _invalid("`write_to` writes only checked results: use output `classify`, `audit`, `locate`, or `fields`.")
     if write_key is not None and (not isinstance(write_key, str) or not write_key.strip()):
         raise _invalid("`write_key` must be the name of the answer's top-level key.")
     if write_shape not in (None, "values", "found"):
@@ -181,6 +191,10 @@ def run_ask(
         max_total_bytes=config.max_total_bytes,
         max_glob_files=config.max_glob_files,
     )
+    if not loaded.chunks:
+        detail = "; ".join(loaded.warnings) if loaded.warnings else "no readable files matched refs"
+        raise FileReadError(f"No readable files matched refs: {detail}")
+    write_base = _write_base_dir(loaded.chunks, config.effective_allowed_dirs())
     key = call_key(
         {"refs": [s if isinstance(s, str) else s for s in specs], "instruction": instruction, "mode": mode,
          "schema": schema, "max_output_tokens": max_output_tokens, "model": model},
@@ -189,9 +203,9 @@ def run_ask(
     items: list[tuple[str, str]] = []
     if cspec is not None:
         roots = config.effective_allowed_dirs()
-        ipath = Path(cspec.items).expanduser()
-        ipath = _assert_in_sandbox(ipath if ipath.is_absolute() else _resolve_base_dir(roots) / ipath, roots,
-                                   cspec.items)
+        base = _resolve_base_dir(roots)
+        ipath = _resolve_relative(Path(cspec.items).expanduser(), base, roots)
+        ipath = _assert_in_sandbox(ipath, roots, cspec.items)
         try:
             items = classify.read_items(ipath)
         except OSError as exc:
@@ -201,9 +215,8 @@ def run_ask(
                                              "and the id in the first column, or lines like `ID: text`.")
         lpath = None
         if cspec.labels_file:
-            lpath = Path(cspec.labels_file).expanduser()
-            lpath = _assert_in_sandbox(lpath if lpath.is_absolute() else _resolve_base_dir(roots) / lpath, roots,
-                                       cspec.labels_file)
+            lpath = _resolve_relative(Path(cspec.labels_file).expanduser(), base, roots)
+            lpath = _assert_in_sandbox(lpath, roots, cspec.labels_file)
             try:
                 defined = classify.labels_from_text(lpath.read_text(encoding="utf-8", errors="replace"))
             except OSError as exc:
@@ -217,10 +230,36 @@ def run_ask(
             classify.check_labels(list(defined))
             cspec.labels, cspec.descriptions = list(defined), {k: v for k, v in defined.items() if v}
         key = call_key({"key": key, "items": items, "labels": cspec.labels, "defs": cspec.descriptions}, [])
+    rpath: Path | None = None
+    cpath: Path | None = None
+    if aspec is not None:
+        roots = config.effective_allowed_dirs()
+        base = _resolve_base_dir(roots)
+        if aspec.rules_file:
+            rpath = _assert_in_sandbox(_resolve_relative(Path(aspec.rules_file).expanduser(), base, roots),
+                                       roots, aspec.rules_file)
+            try:
+                defined = audit.rules_from_text(rpath.read_text(encoding="utf-8", errors="replace"))
+            except OSError as exc:
+                raise SubcortexError(f"Could not read '{aspec.rules_file}': {exc}",
+                                     error_type="file_read_error") from exc
+            if not defined:
+                return _refused(key, "no_rules", f"No rules found in '{aspec.rules_file}': define each rule as a "
+                                                 "bullet (- **ID Title**: definition) or heading (### Requirement: ID).")
+            audit.check_rules(list(defined))
+            aspec.rules, aspec.descriptions = list(defined), {k: v for k, v in defined.items() if v}
+        elif aspec.claims_from:
+            cpath = _assert_in_sandbox(_resolve_relative(Path(aspec.claims_from).expanduser(), base, roots),
+                                       roots, aspec.claims_from)
+            if not cpath.is_file():
+                raise FileReadError(f"File not found: '{aspec.claims_from}'")
+        key = call_key({"key": key, "rules": aspec.rules, "defs": aspec.descriptions,
+                        "claims_from": str(cpath) if cpath else None,
+                        "each_file": aspec.each_file}, [])
     if config.ask_cache_ttl_seconds > 0:
         cached = service.telemetry.get_cached_ask(key, max_age_seconds=config.ask_cache_ttl_seconds)
         if cached is not None:
-            return _written({**cached, "cached": True}, write if write_to else None, config)
+            return _written({**cached, "cached": True}, write if write_to else None, config, write_base)
 
     if cspec is not None:
         context = [s for s in specs if not (isinstance(s, str) and (
@@ -244,13 +283,73 @@ def run_ask(
         }
         if config.ask_cache_ttl_seconds > 0:
             service.telemetry.put_cached_ask(key, envelope)
-        return _written(envelope, write if write_to else None, config)
+        return _written(envelope, write if write_to else None, config, write_base)
+
+    if aspec is not None:
+        try:
+            if aspec.each_file is not None:
+                run = audit.run_each_file(service, aspec.each_file, loaded.chunks, instruction, key, task_class, model)
+            elif aspec.claims_from and cpath is not None:
+                doc_text = cpath.read_text(encoding="utf-8", errors="replace")
+                doc_label = aspec.claims_from
+                all_refs = list(specs)
+                if not any(isinstance(s, str) and _same_file(s, cpath, config) for s in all_refs):
+                    all_refs = [str(cpath), *all_refs]
+                run = audit.run_claims(service, doc_label, doc_text, all_refs, instruction, key, task_class, model)
+            else:
+                target_refs = [s for s in specs if not (isinstance(s, str) and rpath is not None
+                                                        and _same_file(s, rpath, config))]
+                if not target_refs:
+                    target_refs = list(specs)
+                target_text = "\n".join(c.content for c in loaded.chunks
+                                        if rpath is None or os.path.realpath(c.resolved_path) != str(rpath))
+                run = audit.run_rules(service, aspec, target_refs, target_text, instruction, key, task_class, model)
+        except ContextOverflowError as exc:
+            return _overflow(key, exc)
+        except BackendError as exc:
+            return {"call_id": key, "status": "failed", "error": {"type": exc.error_type, "message": str(exc)[:500]}}
+        raws = run["raws"]
+        envelope = {
+            "call_id": key, "status": "ok", "output": "audit", "result": run["result"], "checks": run["checks"],
+            "model": raws[0].get("model") if raws else None,
+            "tokens": {"local_in": sum((r.get("usage") or {}).get("prompt_tokens") or 0 for r in raws),
+                       "local_out": sum((r.get("usage") or {}).get("completion_tokens") or 0 for r in raws),
+                       "returned": len(json.dumps(run["result"], ensure_ascii=False).encode("utf-8"))},
+            "latency_s": round(sum(((r.get("performance") or {}).get("total_latency_ms") or 0.0) for r in raws)
+                               / 1000.0, 2),
+            "local_calls": len(raws),
+        }
+        if config.ask_cache_ttl_seconds > 0:
+            service.telemetry.put_cached_ask(key, envelope)
+        return _written(envelope, write if write_to else None, config, write_base)
+
+    if lspec is not None:
+        try:
+            run = locate.run(service, lspec, loaded, instruction, key, task_class, model)
+        except ContextOverflowError as exc:
+            return _overflow(key, exc)
+        except BackendError as exc:
+            return {"call_id": key, "status": "failed", "error": {"type": exc.error_type, "message": str(exc)[:500]}}
+        raws = run["raws"]
+        envelope = {
+            "call_id": key, "status": "ok", "output": "locate", "result": run["result"], "checks": run["checks"],
+            "model": raws[0].get("model") if raws else None,
+            "tokens": {"local_in": sum((r.get("usage") or {}).get("prompt_tokens") or 0 for r in raws),
+                       "local_out": sum((r.get("usage") or {}).get("completion_tokens") or 0 for r in raws),
+                       "returned": len(json.dumps(run["result"], ensure_ascii=False).encode("utf-8"))},
+            "latency_s": round(sum(((r.get("performance") or {}).get("total_latency_ms") or 0.0) for r in raws)
+                               / 1000.0, 2),
+            "local_calls": len(raws),
+        }
+        if config.ask_cache_ttl_seconds > 0:
+            service.telemetry.put_cached_ask(key, envelope)
+        return _written(envelope, write if write_to else None, config, write_base)
 
     if spec is not None:
         envelope = _run_fields(service, spec, key, instruction, specs, loaded, max_output_tokens, task_class, model)
         if envelope["status"] == "ok" and config.ask_cache_ttl_seconds > 0:
             service.telemetry.put_cached_ask(key, envelope)
-        return _written(envelope, write if write_to else None, config)
+        return _written(envelope, write if write_to else None, config, write_base)
 
     output_format: str | dict[str, Any] | None = {
         "answer": None, "summary": SUMMARY_FORMAT, "findings": "findings", "json_schema": schema,
@@ -267,6 +366,15 @@ def run_ask(
         )
     except ContextOverflowError as exc:
         d = exc.details or {}
+        if mode == "summary":
+            chunked_env = _run_chunked_summary(
+                service, key, instruction, loaded, max_output_tokens, task_class, model,
+                budget_tokens=d.get("budget_tokens"),
+            )
+            if chunked_env is not None:
+                if chunked_env["status"] == "ok" and config.ask_cache_ttl_seconds > 0:
+                    service.telemetry.put_cached_ask(key, chunked_env)
+                return _written(chunked_env, write if write_to else None, config, write_base)
         return _refused(key, "ctx_exceeded", {
             "needed_tokens": d.get("projected_total_tokens"),
             "budget_tokens": d.get("budget_tokens"),
@@ -282,17 +390,31 @@ def run_ask(
     q = envelope.get("quality") or {}
     if envelope["status"] == "ok" and not q.get("degenerate_reason") and config.ask_cache_ttl_seconds > 0:
         service.telemetry.put_cached_ask(key, envelope)
-    return _written(envelope, write if write_to else None, config)
+    return _written(envelope, write if write_to else None, config, write_base)
+
+
+def _write_base_dir(chunks: list[Any], roots: list[Path]) -> Path:
+    """Resolve relative `write_to` against the root where the input refs lived if cwd was a nested dir."""
+    base = _resolve_base_dir(roots)
+    if not chunks:
+        return base
+    if any(Path(c.resolved_path).is_relative_to(base) for c in chunks):
+        return base
+    first = Path(chunks[0].resolved_path)
+    for root in roots:
+        if first.is_relative_to(root):
+            return root
+    return base
 
 
 def _same_file(spec: str, path: Path, config: Any) -> bool:
-    p = Path(spec).expanduser()
-    if not p.is_absolute():
-        p = _resolve_base_dir(config.effective_allowed_dirs()) / p
+    roots = config.effective_allowed_dirs()
+    p = _resolve_relative(Path(spec).expanduser(), _resolve_base_dir(roots), roots)
     return os.path.realpath(p) == str(path)
 
 
-def _written(envelope: dict[str, Any], write: dict[str, Any] | None, config: Any) -> dict[str, Any]:
+def _written(envelope: dict[str, Any], write: dict[str, Any] | None, config: Any,
+             write_base: Path | None = None) -> dict[str, Any]:
     """With `write_to`, write the result into that file (the task's deliverable, inside the allowed
     directories) and return a receipt, so the cloud neither reads nor retypes it.
 
@@ -304,6 +426,20 @@ def _written(envelope: dict[str, Any], write: dict[str, Any] | None, config: Any
     result, mode, key = envelope["result"], envelope.get("output"), write.get("key")
     if mode == "classify":
         body_obj: Any = {key or "labels": result.get("labels", {})}
+    elif mode == "audit":
+        if "violated" in result:
+            body_obj = {key or "violated": result.get("violated", [])}
+        else:
+            body_obj = {key or "findings": [{"file": f["file"], "quote": f["quote"]}
+                                            for f in result.get("findings", [])]}
+    elif mode == "locate":
+        if "answers" in result:
+            body_obj = {key or "answers": {
+                qid: {"file": a["file"], "function": a["function"]}
+                for qid, a in result["answers"].items()
+            }}
+        else:
+            body_obj = {key: result} if key else result
     elif mode == "fields" and "records" in result:
         recs = result["records"]
         data = ({r: [f for f, v in fields.items() if v is not None] for r, fields in recs.items()}
@@ -312,7 +448,7 @@ def _written(envelope: dict[str, Any], write: dict[str, Any] | None, config: Any
     else:
         body_obj = {key: result} if key else result
     roots = config.effective_allowed_dirs()
-    base = _resolve_base_dir(roots)
+    base = write_base or _resolve_base_dir(roots)
     target = Path(str(write["path"]).strip()).expanduser()
     real = _assert_in_sandbox(target if target.is_absolute() else base / target, roots, write["path"])
     real.parent.mkdir(parents=True, exist_ok=True)
@@ -323,6 +459,14 @@ def _written(envelope: dict[str, Any], write: dict[str, Any] | None, config: Any
         receipt = {"written_to": shown, **envelope.get("checks", {})}
         if not receipt.get("missing"):
             receipt["verdict"] = f"Every item has a label. {shown} is complete."
+    elif mode == "audit":
+        c = envelope.get("checks", {})
+        receipt = {"written_to": shown, "checks": c,
+                   "verdict": f"Checked and verified with second reading. {shown} is complete."}
+    elif mode == "locate":
+        c = envelope.get("checks", {})
+        receipt = {"written_to": shown, "checks": c,
+                   "verdict": f"Located {c.get('located', 0)}/{c.get('questions', 0)} verified symbols. {shown} is complete."}
     elif mode == "fields" and "records" in result:
         rc = extraction.receipt(result)
         receipt = {"written_to": shown, "checks": rc["checks"], "to_judge": rc["to_judge"], "failed": rc["failed"]}
@@ -507,3 +651,106 @@ def _envelope(key: str, mode: str, raw: dict[str, Any]) -> dict[str, Any]:
     if warnings:
         env["warnings"] = warnings[:MAX_WARNINGS]
     return env
+
+
+def _summary_batches(
+    chunks: list[Any],
+    *,
+    max_bytes: int = SUMMARY_CHUNK_MAX_BYTES,
+    slice_lines: int = SUMMARY_SLICE_LINES,
+) -> list[tuple[list[str], list[str | dict[str, Any]]]]:
+    """Partition loaded chunks into context-safe batches (slicing huge files by line count)."""
+    units: list[tuple[str, str | dict[str, Any], int]] = []
+    for ch in chunks:
+        raw_bytes = len(ch.content.encode("utf-8", errors="ignore"))
+        lines = ch.content.splitlines()
+        total_lines = len(lines)
+        base_start = ch.start_line or 1
+        if raw_bytes > max_bytes and total_lines > slice_lines:
+            for offset in range(0, total_lines, slice_lines):
+                s = base_start + offset
+                e = base_start + min(total_lines, offset + slice_lines) - 1
+                slice_text = "\n".join(lines[offset:offset + slice_lines])
+                units.append((
+                    f"{ch.display_path}:{s}-{e}",
+                    {"path": str(ch.resolved_path), "start_line": s, "end_line": e},
+                    len(slice_text.encode("utf-8", errors="ignore")),
+                ))
+        else:
+            spec: str | dict[str, Any] = (
+                {"path": str(ch.resolved_path), "start_line": ch.start_line, "end_line": ch.end_line}
+                if ch.start_line is not None else str(ch.resolved_path)
+            )
+            units.append((ch.display_path, spec, raw_bytes))
+
+    batches: list[tuple[list[str], list[str | dict[str, Any]]]] = []
+    cur_labels: list[str] = []
+    cur_specs: list[str | dict[str, Any]] = []
+    cur_bytes = 0
+    for label, spec, size in units:
+        if cur_specs and cur_bytes + size > max_bytes:
+            batches.append((cur_labels, cur_specs))
+            cur_labels, cur_specs, cur_bytes = [], [], 0
+        cur_labels.append(label)
+        cur_specs.append(spec)
+        cur_bytes += size
+    if cur_specs:
+        batches.append((cur_labels, cur_specs))
+    return batches
+
+
+def _run_chunked_summary(
+    service: "SubcortexService",
+    key: str,
+    instruction: str,
+    loaded: Any,
+    max_output_tokens: int | None,
+    task_class: str | None,
+    model: str | None,
+    budget_tokens: int | None = None,
+) -> dict[str, Any] | None:
+    """Auto-batch `output="summary"` when refs exceed a single local context window."""
+    if budget_tokens and budget_tokens > 0:
+        max_bytes = min(SUMMARY_CHUNK_MAX_BYTES, max(2000, int((budget_tokens - 900) * 2.0)))
+    else:
+        max_bytes = SUMMARY_CHUNK_MAX_BYTES
+    slice_lines = max(80, min(SUMMARY_SLICE_LINES, max_bytes // 50))
+    batches = _summary_batches(loaded.chunks, max_bytes=max_bytes, slice_lines=slice_lines)
+    if len(batches) <= 1 or len(batches) > 12:
+        return None
+    per_batch_cap = min(int(max_output_tokens or 650), 750)
+    raws: list[dict[str, Any]] = []
+    sections: list[str] = []
+    for idx, (labels, batch_specs) in enumerate(batches):
+        try:
+            raw = service.delegate(
+                instruction=instruction,
+                file_paths=batch_specs,
+                output_format=SUMMARY_FORMAT,
+                task_tag=task_class or "summary",
+                model=model,
+                max_tokens=per_batch_cap,
+                call_key=f"{key}:sb{idx}",
+            )
+        except (ContextOverflowError, BackendError):
+            return None
+        raws.append(raw)
+        body = str(raw.get("response") or "").strip()
+        if body:
+            sections.append(f"### {', '.join(labels)}\n{body}")
+    combined = "\n\n".join(sections).strip()
+    return {
+        "call_id": key,
+        "status": "ok",
+        "output": "summary",
+        "result": combined,
+        "checks": {"chunked": True, "batches": len(batches)},
+        "model": raws[0].get("model") if raws else None,
+        "tokens": {
+            "local_in": sum((r.get("usage") or {}).get("prompt_tokens") or 0 for r in raws),
+            "local_out": sum((r.get("usage") or {}).get("completion_tokens") or 0 for r in raws),
+            "returned": len(combined.encode("utf-8")),
+        },
+        "latency_s": round(sum(((r.get("performance") or {}).get("total_latency_ms") or 0.0) for r in raws) / 1000.0, 2),
+        "local_calls": len(raws),
+    }

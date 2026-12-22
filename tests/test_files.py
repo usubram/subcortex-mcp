@@ -117,6 +117,18 @@ class FileSandboxTests(unittest.TestCase):
         self.assertTrue(res.chunks[0].truncated)
         self.assertTrue(any("truncated" in w for w in res.warnings))
 
+    def test_relative_paths_and_globs_fall_back_to_allowed_root_from_nested_cwd(self) -> None:
+        nested = self.workspace / ".agents" / "plugins" / "bench"
+        nested.mkdir(parents=True)
+        prev = os.getcwd()
+        os.chdir(nested)
+        try:
+            res = load_files_from_specs(["app.py", "logs/*.log"], allowed_dirs=[self.workspace])
+        finally:
+            os.chdir(prev)
+        self.assertEqual(len(res.chunks), 3)
+        self.assertEqual(res.chunks[0].content, "line1\nline2\nline3\nline4\nline5\n")
+
 
 if __name__ == "__main__":
     unittest.main()

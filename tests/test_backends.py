@@ -17,6 +17,7 @@ class _MockOllamaServer:
     def __init__(self) -> None:
         self.last_chat_payload: dict[str, Any] = {}
         self.warm_models: list[str] = ["qwen2.5-coder:7b"]
+        self.show_capabilities: list[str] | None = None
         parent = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -72,12 +73,10 @@ class _MockOllamaServer:
                 length = int(self.headers.get("Content-Length", "0"))
                 payload = json.loads(self.rfile.read(length).decode("utf-8"))
                 if self.path == "/api/show":
-                    self._send_json(
-                        200,
-                        json.dumps(
-                            {"model_info": {"qwen2.context_length": 32768}}
-                        ).encode("utf-8"),
-                    )
+                    show_body: dict[str, Any] = {"model_info": {"qwen2.context_length": 32768}}
+                    if parent.show_capabilities is not None:
+                        show_body["capabilities"] = parent.show_capabilities
+                    self._send_json(200, json.dumps(show_body).encode("utf-8"))
                 elif self.path == "/api/chat":
                     parent.last_chat_payload = payload
                     self.send_response(200)
@@ -387,6 +386,20 @@ class BackendTests(unittest.TestCase):
             self.assertGreater(res.completion_tokens, 0)
         finally:
             srv_legacy.close()
+
+    def test_ollama_disables_thinking_for_hybrid_thinking_models(self) -> None:
+        srv = _MockOllamaServer()
+        try:
+            backend = OllamaBackend(srv.url)
+            backend.chat_stream(InferenceRequest(model="qwen2.5-coder:7b", messages=[{"role": "user", "content": "hi"}]))
+            self.assertNotIn("think", srv.last_chat_payload)
+
+            srv.show_capabilities = ["completion", "tools", "thinking"]
+            backend2 = OllamaBackend(srv.url)
+            backend2.chat_stream(InferenceRequest(model="qwen3.5:9b", messages=[{"role": "user", "content": "hi"}]))
+            self.assertIs(srv.last_chat_payload.get("think"), False)
+        finally:
+            srv.close()
 
 
 if __name__ == "__main__":

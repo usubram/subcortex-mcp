@@ -3,6 +3,7 @@
   "use strict";
 
   const state = {
+    view: "overview",
     period: "7d",
     model: "",
     taskTag: "",
@@ -11,13 +12,18 @@
     reworkOnly: false,
     search: "",
     whatIfModel: "",
-    tsMetric: "calls",
+    tsMetric: "savings",
+    ledgerBy: "task_class",
+    outcomeMetric: "commits",
     explorerTab: "calls",
     pageOffset: 0,
     pageLimit: 50,
     autoRefreshMs: 15000,
     refreshTimer: null,
     analytics: null,
+    ledger: null,
+    ledgerTaskGroups: {},
+    outcomes: null,
     callsPage: null,
     capabilitiesLoaded: false,
   };
@@ -50,9 +56,26 @@
   function fmtUsd(v) {
     if (v === null || v === undefined || Number.isNaN(Number(v))) return "$0.00";
     const num = Number(v);
-    if (num >= 10) return "$" + num.toFixed(2);
-    if (num >= 0.1) return "$" + num.toFixed(3);
-    return "$" + num.toFixed(4);
+    const abs = Math.abs(num);
+    const sign = num < 0 ? "-" : "";
+    if (abs >= 10) return sign + "$" + abs.toFixed(2);
+    if (abs >= 0.1) return sign + "$" + abs.toFixed(3);
+    return sign + "$" + abs.toFixed(4);
+  }
+
+  function fmtSignedUsd(v) {
+    if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
+    const num = Number(v);
+    if (num > 0) return "+" + fmtUsd(num);
+    return fmtUsd(num);
+  }
+
+  function usdClass(v) {
+    if (v === null || v === undefined || Number.isNaN(Number(v))) return "val-muted";
+    const num = Number(v);
+    if (num > 0.00001) return "val-pos";
+    if (num < -0.00001) return "val-neg";
+    return "val-muted";
   }
 
   function fmtPct(ratio) {
@@ -171,18 +194,37 @@
   }
 
   // --- Data Fetching ---
+  function buildLedgerParams() {
+    const params = new URLSearchParams();
+    params.set("window", state.period);
+    params.set("by", state.ledgerBy);
+    if (state.sessionId) params.set("session_id", state.sessionId);
+    return params.toString();
+  }
+
+  function buildOutcomesParams() {
+    const params = new URLSearchParams();
+    params.set("window", state.period === "session" ? "30d" : state.period);
+    params.set("outcome", state.outcomeMetric);
+    return params.toString();
+  }
+
   async function fetchAll() {
     const errorEl = document.getElementById("error-banner");
     const dotEl = document.getElementById("live-dot");
     try {
-      const [analyticsRes, callsRes] = await Promise.all([
+      const [analyticsRes, callsRes, ledgerRes, outcomesRes] = await Promise.all([
         fetch("/api/analytics?" + buildFilterParams(false)),
         fetch("/api/calls?" + buildFilterParams(true)),
+        fetch("/api/ledger?" + buildLedgerParams()),
+        fetch("/api/outcomes?" + buildOutcomesParams()),
       ]);
       if (!analyticsRes.ok) throw new Error(`Analytics API error (${analyticsRes.status})`);
       if (!callsRes.ok) throw new Error(`Calls API error (${callsRes.status})`);
       state.analytics = await analyticsRes.json();
       state.callsPage = await callsRes.json();
+      state.ledger = ledgerRes.ok ? await ledgerRes.json() : null;
+      state.outcomes = outcomesRes.ok ? await outcomesRes.json() : null;
 
       errorEl.classList.add("hidden");
       dotEl.classList.remove("error");
@@ -192,6 +234,35 @@
     } catch (err) {
       dotEl.classList.add("error");
       errorEl.textContent = "Failed to load telemetry: " + err.message;
+      errorEl.classList.remove("hidden");
+    }
+  }
+
+  async function fetchLedgerOnly() {
+    try {
+      const res = await fetch("/api/ledger?" + buildLedgerParams());
+      if (!res.ok) throw new Error(`Ledger API error (${res.status})`);
+      state.ledger = await res.json();
+      renderOverviewVerdict();
+      renderKPIs(state.analytics);
+      renderLedgerView();
+      renderTagTable(state.analytics);
+    } catch (err) {
+      const errorEl = document.getElementById("error-banner");
+      errorEl.textContent = "Failed to load ledger: " + err.message;
+      errorEl.classList.remove("hidden");
+    }
+  }
+
+  async function fetchOutcomesOnly() {
+    try {
+      const res = await fetch("/api/outcomes?" + buildOutcomesParams());
+      if (!res.ok) throw new Error(`Outcomes API error (${res.status})`);
+      state.outcomes = await res.json();
+      renderOutcomesView();
+    } catch (err) {
+      const errorEl = document.getElementById("error-banner");
+      errorEl.textContent = "Failed to load outcomes: " + err.message;
       errorEl.classList.remove("hidden");
     }
   }
@@ -262,15 +333,34 @@
     document.getElementById("db-path-label").title = data.db_path || "";
 
     populateFilterOptions(data);
+    renderOverviewVerdict();
     renderKPIs(data);
+    renderOverviewToolMix(data);
     renderTimeseriesChart(data);
     renderHeatmap(data);
     renderTagTable(data);
+    renderLedgerView();
+    renderOutcomesView();
     renderModelTable(data);
     renderDiagnostics(data);
     renderCallsTable();
     renderSkipsTable(data);
     renderSessionsTable(data);
+
+    // Update top nav badges
+    const lt = state.ledger?.totals;
+    const navLedger = document.getElementById("nav-ledger-badge");
+    if (navLedger) {
+      navLedger.textContent = lt && lt.calls > 0 ? fmtSignedUsd(lt.B1?.N) : "B1/B2";
+    }
+    const navOutcomes = document.getElementById("nav-outcomes-badge");
+    if (navOutcomes) {
+      navOutcomes.textContent = fmtInt((state.outcomes?.sessions || []).length);
+    }
+    const navActivity = document.getElementById("nav-activity-badge");
+    if (navActivity) {
+      navActivity.textContent = fmtInt(data.summary?.total_calls || 0);
+    }
 
     const emptyBanner = document.getElementById("empty-state");
     if ((data.summary?.total_calls || 0) === 0 && (data.summary?.total_skips || 0) === 0) {
@@ -338,68 +428,166 @@
     }
   }
 
+  function renderOverviewVerdict() {
+    const banner = document.getElementById("roi-verdict-banner");
+    const pill = document.getElementById("verdict-pill");
+    const head = document.getElementById("verdict-headline");
+    const sub = document.getElementById("verdict-sub");
+    if (!banner || !pill || !head || !sub) return;
+
+    const ledger = state.ledger;
+    const lt = ledger?.totals;
+    const s = state.analytics?.summary || {};
+    banner.classList.remove("positive", "warn", "negative");
+    pill.classList.remove("positive", "warn", "negative", "neutral");
+
+    if (!lt || !lt.calls) {
+      pill.classList.add("neutral");
+      pill.textContent = "AWAITING DATA";
+      head.textContent = "No delegated calls recorded in this time window yet.";
+      sub.textContent = "Use `ask` or `edit` via MCP, or switch the time range above to inspect historical ROI.";
+      return;
+    }
+
+    const b1N = Number(lt.B1?.N || 0);
+    const b1Tot = Number(lt.B1?.N_total_h1 || 0);
+    const b2N = Number(lt.B2?.N || 0);
+    const b1Model = ledger.baselines?.B1?.model || "frontier";
+    const b2Model = ledger.baselines?.B2?.model || "worker";
+    const succ = lt.success_rate !== null ? fmtPct(lt.success_rate) : "—";
+    const lb95 = lt.success_lb95 !== null ? fmtPct(lt.success_lb95) : "—";
+    const comp = s.context_compression_ratio ? `${s.context_compression_ratio}x offload` : "no file offload";
+
+    if (b1Tot > 0 && b1N > 0) {
+      banner.classList.add("positive");
+      pill.classList.add("positive");
+      pill.textContent = "NET POSITIVE ROI";
+      head.textContent = `Saved ${fmtUsd(b1N)} vs ${b1Model} (tokens) · ${fmtSignedUsd(b1Tot)} fully loaded (incl. engineer time)`;
+    } else if (b1N > 0) {
+      banner.classList.add("warn");
+      pill.classList.add("warn");
+      pill.textContent = "TOKEN POSITIVE · TIME DRAG";
+      head.textContent = `Saved ${fmtUsd(b1N)} in cloud tokens, but local wait time made fully loaded net ${fmtSignedUsd(b1Tot)}`;
+    } else {
+      banner.classList.add("negative");
+      pill.classList.add("negative");
+      pill.textContent = "NET NEGATIVE ROI";
+      head.textContent = `Ledger net is ${fmtSignedUsd(b1N)} vs ${b1Model} (${fmtSignedUsd(b1Tot)} fully loaded) — check bloat or rework`;
+    }
+
+    const skips = s.total_skips || 0;
+    sub.textContent =
+      `${fmtInt(lt.calls)} calls · Verified success ${succ} (95% LB ${lb95}) · ` +
+      `vs ${b2Model} (B2): ${fmtSignedUsd(b2N)} · ${comp} · ${fmtInt(lt.bloat_calls || 0)} bloat · ${fmtInt(skips)} skips`;
+  }
+
   function renderKPIs(data) {
     const s = data.summary || {};
-    const pricing = getActivePricing();
-    const costs = calcNetCostForAggregate(
-      s.prompt_tokens,
-      s.completion_tokens,
-      s.gross_cost_avoided_usd,
-      s.net_cost_avoided_usd
-    );
-    const reworkCost = Math.max(0, costs.gross - costs.net);
+    const lt = state.ledger?.totals;
+    const b1 = lt?.B1;
+    const b2 = lt?.B2;
+    const b1Model = state.ledger?.baselines?.B1?.model || getActivePricing()?.model || "ref";
+    const b2Model = state.ledger?.baselines?.B2?.model || "B2";
 
-    document.getElementById("kpi-pricing-tag").textContent = pricing ? pricing.model : "ref";
-    document.getElementById("kpi-net-savings").textContent = fmtUsd(costs.net);
-    const avgPerCall = s.total_calls ? costs.net / s.total_calls : 0;
-    const reingCost = s.cloud_reingestion_cost_usd || 0;
-    document.getElementById("kpi-savings-sub").textContent = `Gross ${fmtUsd(
-      costs.gross
-    )} · Re-ingest ${fmtUsd(reingCost)} · Rework ${fmtUsd(reworkCost)} · ${fmtUsd(avgPerCall)}/call`;
+    // Card 1: Ledger Net Token Savings (B1)
+    const netVal = b1 ? Number(b1.N || 0) : Number(s.net_cost_avoided_usd || 0);
+    const grossVal = b1 ? Number(b1.G || 0) : Number(s.gross_cost_avoided_usd || 0);
+    const overVal = b1 ? Number(b1.O || 0) : Number(s.cloud_reingestion_cost_usd || 0);
+    document.getElementById("kpi-pricing-tag").textContent = b1Model;
+    const netEl = document.getElementById("kpi-net-savings");
+    netEl.textContent = b1 ? fmtSignedUsd(netVal) : fmtUsd(netVal);
+    netEl.className = "kpi-value " + (b1 ? usdClass(netVal) : "");
+    document.getElementById("kpi-savings-sub").textContent =
+      `Gross ${fmtUsd(grossVal)} · Overhead ${fmtUsd(overVal)} · vs ${b2Model}: ${b2 ? fmtSignedUsd(b2.N) : "—"}`;
 
-    document.getElementById("kpi-sessions-tag").textContent = `${fmtInt(
-      s.unique_sessions
-    )} sessions`;
-    document.getElementById("kpi-calls").textContent = fmtInt(s.total_calls);
-    document.getElementById("kpi-calls-sub").textContent = `Success ${fmtPct(
-      s.success_rate
-    )} · 1st-pass ${fmtPct(s.first_pass_yield)} · Rework ${fmtPct(s.rework_rate)}`;
+    // Card 2: Fully Loaded Net (N + Theta, h=1)
+    const loadedEl = document.getElementById("kpi-loaded-net");
+    if (loadedEl) {
+      const totH1 = b1 ? Number(b1.N_total_h1 || 0) : netVal;
+      const thetaH1 = b1 ? Number(b1.theta_h1 || 0) : 0;
+      const blkS = lt ? Number(lt.blocked_seconds || 0) : Number(s.total_latency_ms || 0) / 1000;
+      loadedEl.textContent = b1 ? fmtSignedUsd(totH1) : "—";
+      loadedEl.className = "kpi-value " + (b1 ? usdClass(totH1) : "");
+      document.getElementById("kpi-theta-tag").textContent = b1 ? `Θ ${fmtSignedUsd(thetaH1)}` : "h=1";
+      document.getElementById("kpi-loaded-sub").textContent =
+        `Token N ${fmtSignedUsd(netVal)} · Time Θ ${fmtSignedUsd(thetaH1)} · Blocked ${blkS.toFixed(1)}s`;
+    }
 
+    // Card 3: Verified Success & Activity
+    document.getElementById("kpi-sessions-tag").textContent = `${fmtInt(s.unique_sessions)} sessions`;
+    document.getElementById("kpi-calls").textContent = fmtInt(lt ? lt.calls : s.total_calls);
+    const succStr = lt && lt.success_rate !== null ? fmtPct(lt.success_rate) : fmtPct(s.success_rate);
+    const lbStr = lt && lt.success_lb95 !== null ? fmtPct(lt.success_lb95) : "—";
+    document.getElementById("kpi-calls-sub").textContent =
+      `Success ${succStr} (LB95 ${lbStr}) · Bloat ${fmtInt(lt?.bloat_calls || 0)} · Skips ${fmtInt(s.total_skips || 0)}`;
+
+    // Card 4: Context Offloaded & Speed
     document.getElementById("kpi-compression-tag").textContent = s.context_compression_ratio
       ? `${s.context_compression_ratio}x compress`
       : "no files";
     document.getElementById("kpi-bytes-saved").textContent = fmtBytes(s.bytes_saved_from_cloud);
-    document.getElementById("kpi-bytes-sub").textContent = `${fmtBytes(
-      s.bytes_read_locally
-    )} local → ${fmtBytes(s.bytes_returned_to_cloud)} cloud · ${fmtInt(
-      s.files_read_count
-    )} files (${fmtPct(s.pass_by_ref_rate)})`;
-
-    const inPct =
-      s.total_tokens > 0 ? Math.round((s.prompt_tokens / s.total_tokens) * 100) + "% in" : "—";
-    document.getElementById("kpi-token-ratio-tag").textContent = inPct;
-    document.getElementById("kpi-tokens").textContent = fmtCompact(s.total_tokens);
-    document.getElementById("kpi-tokens-sub").textContent = `${fmtCompact(
-      s.prompt_tokens
-    )} prompt · ${fmtCompact(s.completion_tokens)} completion`;
-
-    document.getElementById("kpi-tps-tag").textContent =
+    const tps =
       s.avg_tokens_per_sec !== null && s.avg_tokens_per_sec !== undefined
         ? `${s.avg_tokens_per_sec.toFixed(1)} tok/s`
         : "— tok/s";
-    document.getElementById("kpi-latency").textContent = fmtMs(s.p50_latency_ms ?? s.avg_latency_ms);
-    document.getElementById("kpi-latency-sub").textContent = `p95 ${fmtMs(
-      s.p95_latency_ms
-    )} · Warm TTFT ${fmtMs(s.warm_avg_ttft_ms)} · Cold ${fmtMs(s.cold_avg_ttft_ms)}`;
+    document.getElementById("kpi-bytes-sub").textContent =
+      `${fmtCompact(s.total_tokens)} tok · p50 ${fmtMs(s.p50_latency_ms ?? s.avg_latency_ms)} · ${tps}`;
+  }
 
-    const totalToolEvents = (data.tool_invocations || []).reduce((acc, x) => acc + x.calls, 0);
-    document.getElementById("kpi-cold-tag").textContent = `${fmtInt(s.cold_start_calls)} cold`;
-    document.getElementById("kpi-wasted-time").textContent = fmtMs(s.wasted_latency_ms);
-    const wastePct =
-      s.total_latency_ms > 0 ? ((s.wasted_latency_ms / s.total_latency_ms) * 100).toFixed(1) : "0.0";
-    document.getElementById("kpi-friction-sub").textContent = `${wastePct}% of local time · ${fmtInt(
-      totalToolEvents
-    )} MCP tool events`;
+  function renderOverviewToolMix(data) {
+    const toolEl = document.getElementById("overview-tool-mix");
+    const skipEl = document.getElementById("overview-skip-mix");
+    const badgeEl = document.getElementById("overview-mcp-badge");
+    if (!toolEl || !skipEl) return;
+
+    const tools = data.tool_invocations || [];
+    const totalEvents = tools.reduce((a, x) => a + (x.calls || 0), 0);
+    if (badgeEl) badgeEl.textContent = `${fmtInt(totalEvents)} events`;
+
+    if (!tools.length) {
+      toolEl.innerHTML = '<p class="muted">No MCP tool events in this window yet.</p>';
+    } else {
+      const maxC = Math.max(1, ...tools.map((x) => x.calls));
+      toolEl.innerHTML = tools
+        .slice(0, 6)
+        .map(
+          (x) => `
+          <div class="diag-item">
+            <div class="diag-row">
+              <span class="diag-name mono">${esc(x.tool_name)}</span>
+              <span class="badge badge-blue">${fmtInt(x.calls)} · ${fmtMs(x.avg_latency_ms)}</span>
+            </div>
+            <div class="diag-bar-bg"><div class="diag-bar-fill" style="width:${(
+              (x.calls / maxC) * 100
+            ).toFixed(1)}%;background:var(--blue)"></div></div>
+          </div>
+        `
+        )
+        .join("");
+    }
+
+    const skips = data.skips?.by_reason || [];
+    if (!skips.length) {
+      skipEl.innerHTML = '<p class="muted">No skipped delegations recorded.</p>';
+    } else {
+      const maxS = Math.max(1, ...skips.map((x) => x.count));
+      skipEl.innerHTML = skips
+        .slice(0, 5)
+        .map(
+          (x) => `
+          <div class="diag-item">
+            <div class="diag-row">
+              <span class="diag-name mono">${esc(x.reason_code)}</span>
+              <span class="badge badge-indigo">${fmtInt(x.count)}</span>
+            </div>
+            <div class="diag-bar-bg"><div class="diag-bar-fill" style="width:${(
+              (x.count / maxS) * 100
+            ).toFixed(1)}%;background:var(--indigo)"></div></div>
+          </div>
+        `
+        )
+        .join("");
+    }
   }
 
   // --- Time-Series Interactive SVG Chart ---
@@ -748,16 +936,30 @@
     });
   }
 
-  // --- Task Tag Table ---
+  // --- Task Class ROI Table (Analytics + Ledger B1/B2) ---
   function renderTagTable(data) {
     const tbody = document.querySelector("#tag-table tbody");
     const rows = data.by_task_tag || [];
     if (!rows.length) {
-      tbody.innerHTML = '<tr><td colspan="7" class="muted">No task tag data yet.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="9" class="muted">No task class telemetry in this window yet.</td></tr>';
       return;
     }
 
-    const verdictBadge = (v) => {
+    if (state.ledger && state.ledgerBy === "task_class") {
+      const m = {};
+      for (const g of state.ledger.groups || []) {
+        m[g.key] = g;
+      }
+      state.ledgerTaskGroups = m;
+    }
+    const ledgerByTag = state.ledgerTaskGroups || {};
+
+    const verdictBadge = (v, lg) => {
+      if (lg && lg.B1) {
+        if (lg.B1.N_total_h1 > 0 && lg.B1.N > 0) return '<span class="badge badge-green">Net Positive</span>';
+        if (lg.B1.N > 0) return '<span class="badge badge-amber">Time Drag</span>';
+        return '<span class="badge badge-rose">Net Negative</span>';
+      }
       if (v === "high_roi") return '<span class="badge badge-green">High ROI</span>';
       if (v === "context_bloat") return '<span class="badge badge-rose">Context Bloat</span>';
       if (v === "low_quality") return '<span class="badge badge-rose">Low Quality</span>';
@@ -769,22 +971,25 @@
 
     tbody.innerHTML = rows
       .map((r) => {
-        const costs = calcNetCostForAggregate(
-          r.prompt_tokens,
-          r.completion_tokens,
-          r.gross_cost_avoided_usd,
-          r.net_cost_avoided_usd
-        );
+        const lg = ledgerByTag[r.task_tag] || null;
         const comp = r.context_compression_ratio ? `${r.context_compression_ratio}x` : "—";
+        const succ = lg && lg.success_rate !== null ? fmtPct(lg.success_rate) : fmtPct(r.first_pass_yield);
+        const lb95 = lg && lg.success_lb95 !== null ? ` <span class="muted">(${fmtPct(lg.success_lb95)})</span>` : "";
+        const bloatStr = lg ? ` / ${fmtInt(lg.bloat_calls || 0)} bloat` : "";
+        const b1N = lg ? lg.B1?.N : r.net_cost_avoided_usd;
+        const b1Tot = lg ? lg.B1?.N_total_h1 : null;
+        const b2N = lg ? lg.B2?.N : null;
         return `
           <tr class="clickable-row" data-tag="${esc(r.task_tag)}">
             <td><span class="mono">${esc(r.task_tag)}</span></td>
             <td class="num">${fmtInt(r.calls)}</td>
-            <td class="num">${fmtPct(r.first_pass_yield)}</td>
-            <td class="num">${fmtPct(r.rework_rate)}</td>
+            <td class="num">${succ}${lb95}</td>
+            <td class="num">${fmtPct(r.rework_rate)}${bloatStr}</td>
             <td class="num">${fmtBytes(r.bytes_read_locally)} <span class="muted">(${comp})</span></td>
-            <td class="num">${fmtUsd(costs.net)}</td>
-            <td>${verdictBadge(r.verdict)}</td>
+            <td class="num mono ${usdClass(b1N)}">${fmtSignedUsd(b1N)}</td>
+            <td class="num mono ${usdClass(b1Tot)}">${b1Tot !== null ? fmtSignedUsd(b1Tot) : "—"}</td>
+            <td class="num mono ${usdClass(b2N)}">${b2N !== null ? fmtSignedUsd(b2N) : "—"}</td>
+            <td>${verdictBadge(r.verdict, lg)}</td>
           </tr>
         `;
       })
@@ -798,6 +1003,280 @@
         fetchAll();
       });
     });
+  }
+
+  // --- View 2: Outcome Ledger ---
+  function renderLedgerView() {
+    const ledger = state.ledger;
+    const b1El = document.getElementById("ledger-b1-waterfall");
+    const b2El = document.getElementById("ledger-b2-waterfall");
+    const tbody = document.querySelector("#ledger-groups-table tbody");
+    const provEl = document.getElementById("ledger-provenance-grid");
+    const assumpEl = document.getElementById("ledger-assumptions-list");
+    if (!b1El || !b2El || !tbody) return;
+
+    if (!ledger) {
+      b1El.innerHTML = '<p class="muted">Ledger data unavailable.</p>';
+      b2El.innerHTML = '<p class="muted">Ledger data unavailable.</p>';
+      tbody.innerHTML = '<tr><td colspan="13" class="muted">No ledger rows available.</td></tr>';
+      return;
+    }
+
+    const t = ledger.totals || {};
+    const b1 = t.B1 || {};
+    const b2 = t.B2 || {};
+    const bm1 = ledger.baselines?.B1 || {};
+    const bm2 = ledger.baselines?.B2 || {};
+
+    document.getElementById("ledger-b1-meta").textContent =
+      `${bm1.model || "frontier"} · $${bm1.input_per_1m ?? "?"}/1M in · $${bm1.output_per_1m ?? "?"}/1M out`;
+    document.getElementById("ledger-b1-badge").textContent = fmtSignedUsd(b1.N_total_h1);
+    document.getElementById("ledger-b2-meta").textContent =
+      `${bm2.model || "worker"} · $${bm2.input_per_1m ?? "?"}/1M in · $${bm2.output_per_1m ?? "?"}/1M out`;
+    document.getElementById("ledger-b2-badge").textContent = fmtSignedUsd(b2.N);
+
+    const wfRow = (title, desc, val, opts = {}) => `
+      <div class="waterfall-row ${opts.total ? "total-row" : ""}">
+        <div class="waterfall-label">
+          <span class="waterfall-title">${esc(title)}</span>
+          <span class="waterfall-desc">${esc(desc)}</span>
+        </div>
+        <span class="waterfall-val ${opts.cls || usdClass(val)}">${opts.text ?? fmtSignedUsd(val)}</span>
+      </div>
+    `;
+
+    b1El.innerHTML =
+      wfRow("Gross Cloud Avoided (G)", "Cloud input tokens avoided by keeping files local", b1.G, {
+        cls: "val-pos",
+        text: "+" + fmtUsd(b1.G),
+      }) +
+      wfRow("Protocol & Local Overhead (−O)", "Spec tokens + returned result tokens + local/escalation cost", -(b1.O || 0), {
+        cls: (b1.O || 0) > 0 ? "val-neg" : "val-muted",
+        text: "-" + fmtUsd(b1.O),
+      }) +
+      wfRow("Net Token Savings (N = s·G − O)", "Token-only P&L (h = 0, failures count as pure cost)", b1.N, { total: true }) +
+      wfRow("Engineer Time Value (Θ, h = 1)", `Counterfactual cloud wait minus ${(t.blocked_seconds || 0).toFixed(1)}s local blocked`, b1.theta_h1) +
+      wfRow("Fully Loaded Net (N + Θ, h = 1)", "Total economic value including engineer wait time", b1.N_total_h1, { total: true });
+
+    b2El.innerHTML =
+      wfRow("Cheap Worker Gross (G₂)", "What a small cloud worker would have cost on input + output", b2.G, {
+        cls: "val-pos",
+        text: "+" + fmtUsd(b2.G),
+      }) +
+      wfRow("Local & Failure Overhead (−O₂)", "Local energy/hardware + wasted spec/result on failed calls", -(b2.O || 0), {
+        cls: (b2.O || 0) > 0 ? "val-neg" : "val-muted",
+        text: "-" + fmtUsd(b2.O),
+      }) +
+      wfRow("Net vs Cheap Worker (N₂, h = 0)", "Token-only comparison against subagent worker tier", b2.N, { total: true }) +
+      wfRow("Verified Success Rate (s)", `95% Wilson lower bound: ${t.success_lb95 !== null ? fmtPct(t.success_lb95) : "—"}`, null, {
+        cls: "val-muted",
+        text: `${t.successes || 0}/${t.calls || 0} (${fmtPct(t.success_rate)})`,
+      }) +
+      wfRow("Context Bloat Calls", "Calls where returned bytes exceeded local bytes read", null, {
+        cls: (t.bloat_calls || 0) > 0 ? "val-warn" : "val-pos",
+        text: fmtInt(t.bloat_calls || 0),
+      });
+
+    // Group table
+    const colNames = { task_class: "Task Class", model: "Model", session: "Session", day: "Day (UTC)" };
+    document.getElementById("ledger-group-col").textContent = colNames[state.ledgerBy] || "Group";
+    const groups = ledger.groups || [];
+    if (!groups.length) {
+      tbody.innerHTML = '<tr><td colspan="13" class="muted">No delegated calls in this ledger window.</td></tr>';
+    } else {
+      const verdictPill = (g) => {
+        if ((g.B1?.N_total_h1 || 0) > 0 && (g.B1?.N || 0) > 0) return '<span class="badge badge-green">Positive</span>';
+        if ((g.B1?.N || 0) > 0) return '<span class="badge badge-amber">Token+ / Slow</span>';
+        return '<span class="badge badge-rose">Losing</span>';
+      };
+      tbody.innerHTML = groups
+        .map(
+          (g) => `
+          <tr>
+            <td><span class="mono">${esc(g.key)}</span></td>
+            <td class="num">${fmtInt(g.calls)}</td>
+            <td class="num">${fmtPct(g.success_rate)} <span class="muted">(${fmtPct(g.success_lb95)})</span></td>
+            <td class="num">${fmtPct(g.strict_success_rate)}</td>
+            <td class="num">${fmtInt(g.bloat_calls)}</td>
+            <td class="num">${Number(g.blocked_seconds || 0).toFixed(1)}s</td>
+            <td class="num mono">${fmtUsd(g.B1?.G)}</td>
+            <td class="num mono">${fmtUsd(g.B1?.O)}</td>
+            <td class="num mono ${usdClass(g.B1?.N)}">${fmtSignedUsd(g.B1?.N)}</td>
+            <td class="num mono ${usdClass(g.B1?.theta_h1)}">${fmtSignedUsd(g.B1?.theta_h1)}</td>
+            <td class="num mono ${usdClass(g.B1?.N_total_h1)}">${fmtSignedUsd(g.B1?.N_total_h1)}</td>
+            <td class="num mono ${usdClass(g.B2?.N)}">${fmtSignedUsd(g.B2?.N)}</td>
+            <td>${verdictPill(g)}</td>
+          </tr>
+        `
+        )
+        .join("");
+    }
+
+    // Provenance & Coverage
+    const cov = ledger.coverage || {};
+    document.getElementById("ledger-coverage-badge").textContent =
+      `${fmtInt(cov.linked_to_client_session || 0)}/${fmtInt(cov.calls || 0)} linked`;
+
+    const provMap = cov.provenance || {};
+    const provKeys = Object.keys(provMap);
+    if (!provKeys.length) {
+      provEl.innerHTML = '<p class="muted">No provenance recorded in this window yet.</p>';
+    } else {
+      provEl.innerHTML = provKeys
+        .map((term) => {
+          const counts = provMap[term] || {};
+          const chips = Object.entries(counts)
+            .map(([lbl, cnt]) => `<span class="prov-chip prov-${esc(lbl)}">${esc(lbl)}: ${fmtInt(cnt)}</span>`)
+            .join("");
+          return `<div class="prov-card"><div class="prov-term">${esc(term)}</div><div class="prov-chips">${chips}</div></div>`;
+        })
+        .join("");
+    }
+
+    const a = ledger.assumptions || {};
+    const items = [
+      ["Native-read hook", cov.native_read_hook_seen ? "Observed (displaced reads deducted)" : "Not seen (R unverified)"],
+      ["Client session linkage", `${fmtInt(cov.linked_to_client_session || 0)} of ${fmtInt(cov.calls || 0)} calls linked`],
+      ["Preflight ctx refusals", `${fmtInt(cov.preflight_refusals || 0)} (excluded from failure rate)`],
+      ["Cloud bytes / token", String(a.cloud_bytes_per_token ?? "—")],
+      ["Engineer rate", a.engineer_cost_per_second ? `$${(a.engineer_cost_per_second * 3600).toFixed(0)}/hr` : "—"],
+      ["Counterfactual W_cf", `${a.W_cf_read_seconds ?? "—"}s + A/${a.W_cf_cloud_output_tps ?? 60} tok/s (${a.W_cf_source || ""})`],
+      ["Energy & Hardware mode", `energy: ${a.energy || "unset"} · hw: ${a.hardware_cost_mode || "marginal"}`],
+      ["Holdout rate", `${((ledger.holdout_rate || 0) * 100).toFixed(0)}%`],
+    ];
+    assumpEl.innerHTML = items
+      .map(
+        ([k, v]) => `
+        <div class="diag-item">
+          <div class="diag-row">
+            <span class="diag-name">${esc(k)}</span>
+            <span class="mono muted" style="font-size:12px">${esc(v)}</span>
+          </div>
+        </div>
+      `
+      )
+      .join("");
+  }
+
+  // --- View 3: Holdout & Outcomes ---
+  function renderOutcomesView() {
+    const out = state.outcomes;
+    const banner = document.getElementById("outcomes-status-banner");
+    const pill = document.getElementById("outcomes-pill");
+    const head = document.getElementById("outcomes-headline");
+    const sub = document.getElementById("outcomes-sub");
+    const armsBody = document.querySelector("#outcomes-arms-table tbody");
+    const sessBody = document.querySelector("#outcomes-sessions-table tbody");
+    const sizingBadge = document.getElementById("outcomes-sizing-badge");
+    const sessBadge = document.getElementById("outcomes-sessions-badge");
+    if (!armsBody || !sessBody) return;
+
+    if (!out) {
+      armsBody.innerHTML = '<tr><td colspan="10" class="muted">Outcomes data unavailable.</td></tr>';
+      sessBody.innerHTML = '<tr><td colspan="9" class="muted">No client sessions recorded.</td></tr>';
+      return;
+    }
+
+    const comp = out.comparison || {};
+    const arms = out.arms || {};
+    const t = arms.treatment || {};
+    const h = arms.holdout || {};
+    const minArm = out.min_sessions_per_arm || 20;
+
+    banner.classList.remove("positive", "warn", "negative");
+    pill.classList.remove("positive", "warn", "negative", "neutral");
+
+    if (comp.status === "ok" && comp.treatment_over_holdout !== undefined) {
+      const ratio = Number(comp.treatment_over_holdout);
+      const pct = ((1 - ratio) * 100).toFixed(1);
+      const good = ratio < 1;
+      banner.classList.add(good ? "positive" : "negative");
+      pill.classList.add(good ? "positive" : "negative");
+      pill.textContent = comp.significant ? (good ? "SIGNIFICANT WIN" : "SIGNIFICANT LOSS") : "INCONCLUSIVE";
+      head.textContent = `Treatment ÷ Holdout FCPSO = ${ratio.toFixed(3)}x (${good ? "-" : "+"}${Math.abs(Number(pct)).toFixed(1)}%)`;
+      sub.textContent = `95% Welch CI: [${comp.ci95[0].toFixed(3)}, ${comp.ci95[1].toFixed(3)}] · Treatment ${t.sessions || 0} sessions vs Holdout ${h.sessions || 0} sessions`;
+    } else if (comp.status === "holdout_disabled") {
+      pill.classList.add("neutral");
+      pill.textContent = "HOLDOUT OFF";
+      head.textContent = "Randomized holdout is disabled (holdout_rate = 0%).";
+      sub.textContent = "Set `holdout_rate = 0.15` in ~/.config/subcortex/config.toml to run an A/B cost-per-outcome comparison.";
+    } else {
+      banner.classList.add("warn");
+      pill.classList.add("warn");
+      pill.textContent = "COLLECTING DATA";
+      head.textContent = `Need ≥ ${minArm} sessions per arm with client OpenTelemetry (currently ${t.sessions || 0} treatment · ${h.sessions || 0} holdout).`;
+      sub.textContent =
+        comp.treatment_over_holdout !== undefined
+          ? `Preliminary ratio ${comp.treatment_over_holdout.toFixed(3)}x (CI ${comp.ci95[0].toFixed(3)}–${comp.ci95[1].toFixed(3)}). Holdout rate: ${((out.holdout_rate || 0) * 100).toFixed(0)}%.`
+          : `Holdout rate is ${((out.holdout_rate || 0) * 100).toFixed(0)}%. Enable client OTel export to populate measured session cloud spend & outcomes.`;
+    }
+
+    const sizing = out.sizing || {};
+    sizingBadge.textContent = sizing.sessions_per_arm_for_20pct
+      ? `20% power: ~${sizing.sessions_per_arm_for_20pct}/arm (sd=${sizing.sd_log_FCPSO})`
+      : `Min ${minArm} sessions/arm`;
+
+    const armRows = [
+      ["treatment", "Treatment (Delegation On)", t, "badge-green"],
+      ["holdout", "Holdout (Cloud Only)", h, "badge-amber"],
+    ];
+    armsBody.innerHTML = armRows
+      .map(
+        ([_k, label, a, cls]) => `
+        <tr>
+          <td><span class="badge ${cls}">${esc(label)}</span></td>
+          <td class="num">${fmtInt(a.sessions || 0)}</td>
+          <td class="num">${fmtInt(a.outcomes_K || 0)}</td>
+          <td class="num mono">${fmtUsd(a.cost_usd || 0)}</td>
+          <td class="num mono">${a.CPSO_usd != null ? fmtUsd(a.CPSO_usd) : "—"}</td>
+          <td class="num mono">${a.FCPSO_h1_usd != null ? fmtUsd(a.FCPSO_h1_usd) : "—"}</td>
+          <td class="num mono">${a.FCPSO_h0_usd != null ? fmtUsd(a.FCPSO_h0_usd) : "—"}</td>
+          <td class="num">${a.busy_seconds_per_outcome != null ? `${a.busy_seconds_per_outcome}s` : "—"}</td>
+          <td class="num">${a.compactions_per_session != null ? a.compactions_per_session : "—"}</td>
+          <td class="num">${a.rate_limit_errors_per_session != null ? a.rate_limit_errors_per_session : "—"}</td>
+        </tr>
+      `
+      )
+      .join("");
+
+    const sessions = out.sessions || [];
+    sessBadge.textContent = `${fmtInt(sessions.length)} sessions`;
+    if (!sessions.length) {
+      sessBody.innerHTML =
+        '<tr><td colspan="9" class="muted">No client-instrumented sessions yet (Claude Code / client OTel sessions appear here automatically).</td></tr>';
+    } else {
+      sessBody.innerHTML = sessions
+        .slice(0, 50)
+        .map((s) => {
+          const armBadge =
+            s.arm === "holdout"
+              ? '<span class="badge badge-amber">holdout</span>'
+              : '<span class="badge badge-green">treatment</span>';
+          return `
+            <tr class="clickable-row" data-out-session="${esc(s.session)}">
+              <td><span class="mono">${esc(s.session.slice(0, 14))}</span></td>
+              <td>${armBadge}</td>
+              <td class="mono">${esc(fmtTimeShort(s.started_at))}</td>
+              <td class="num">${fmtInt(s.outcomes_K)}</td>
+              <td class="num">${fmtInt(s.delegations)} (${fmtInt(s.delegation_successes)} ok)</td>
+              <td class="num mono">${fmtUsd(s.cost_usd)}</td>
+              <td class="num mono ${usdClass(s.ledger_N_B1_usd)}">${fmtSignedUsd(s.ledger_N_B1_usd)}</td>
+              <td class="num mono">${fmtUsd(s.FCPSO_h1_usd)}</td>
+              <td class="num">${fmtInt(s.compactions)}</td>
+            </tr>
+          `;
+        })
+        .join("");
+
+      sessBody.querySelectorAll("tr[data-out-session]").forEach((tr) => {
+        tr.addEventListener("click", () => {
+          state.sessionId = tr.getAttribute("data-out-session") || "";
+          state.pageOffset = 0;
+          switchMainView("activity");
+          fetchAll();
+        });
+      });
+    }
   }
 
   // --- Model Table ---
@@ -1406,6 +1885,20 @@
   }
 
   // --- Tabs & Controls Wiring ---
+  function switchMainView(viewName) {
+    state.view = viewName;
+    document.querySelectorAll("#main-nav-tabs .nav-tab").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-view") === viewName);
+    });
+    for (const v of ["overview", "ledger", "outcomes", "activity"]) {
+      const el = document.getElementById(`view-${v}`);
+      if (el) el.classList.toggle("hidden", v !== viewName);
+    }
+    if (viewName === "activity" && state.explorerTab === "capabilities" && !state.capabilitiesLoaded) {
+      fetchCapabilities();
+    }
+  }
+
   function switchExplorerTab(tabName) {
     state.explorerTab = tabName;
     document.querySelectorAll("#explorer-tabs .tab-pill").forEach((btn) => {
@@ -1453,6 +1946,38 @@
   }
 
   function initEvents() {
+    // Primary view nav tabs
+    document.querySelectorAll("#main-nav-tabs .nav-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        switchMainView(btn.getAttribute("data-view") || "overview");
+      });
+    });
+    document.querySelectorAll("[data-jump-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        switchMainView(btn.getAttribute("data-jump-view") || "overview");
+      });
+    });
+
+    // Ledger group-by tabs
+    document.querySelectorAll("#ledger-group-tabs .tab-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#ledger-group-tabs .tab-pill").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.ledgerBy = btn.getAttribute("data-by") || "task_class";
+        fetchLedgerOnly();
+      });
+    });
+
+    // Outcome metric switcher
+    document.querySelectorAll("#outcome-metric-tabs .tab-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#outcome-metric-tabs .tab-pill").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.outcomeMetric = btn.getAttribute("data-outcome") || "commits";
+        fetchOutcomesOnly();
+      });
+    });
+
     // Period pills
     document.querySelectorAll(".period-pills .pill").forEach((btn) => {
       btn.addEventListener("click", () => {

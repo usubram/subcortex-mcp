@@ -357,12 +357,31 @@ class DashboardAnalyticsTests(unittest.TestCase):
                 self.assertEqual(len(rows), 1)
                 self.assertEqual(rows[0]["task_tag"], "code_summary")
 
+            # /api/ledger
+            with urllib.request.urlopen(f"{base}/api/ledger?window=all&by=task_class", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                ledger = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(ledger["totals"]["calls"], 1)
+                self.assertIn("B1", ledger["totals"])
+                self.assertIn("B2", ledger["totals"])
+                self.assertEqual(ledger["groups"][0]["key"], "code_summary")
+
+            # /api/outcomes
+            with urllib.request.urlopen(f"{base}/api/outcomes?window=30d", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                outcomes = json.loads(resp.read().decode("utf-8"))
+                self.assertIn("arms", outcomes)
+                self.assertIn("comparison", outcomes)
+                self.assertIn("holdout_rate", outcomes)
+
             # /api/export.json
             with urllib.request.urlopen(f"{base}/api/export.json?period=all", timeout=5) as resp:
                 self.assertEqual(resp.status, 200)
                 exported = json.loads(resp.read().decode("utf-8"))
                 self.assertEqual(exported["total_calls_matching"], 1)
                 self.assertEqual(len(exported["calls"]), 1)
+                self.assertIn("ledger", exported)
+                self.assertIn("outcomes", exported)
 
             # Disallowed Origin -> 403
             bad_req = urllib.request.Request(

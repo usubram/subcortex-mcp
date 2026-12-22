@@ -170,6 +170,22 @@ class AskTests(V2Base):
         self.assertEqual(detail["files"][0]["lines"], 800)
         self.assertEqual(self.model_calls, 0)
 
+    def test_summary_mode_auto_chunks_on_context_overflow(self) -> None:
+        (self.tmp / "a.py").write_text("\n".join(f"alpha_{i} = {i}" for i in range(450)), encoding="utf-8")
+        (self.tmp / "b.py").write_text("\n".join(f"beta_{i} = {i}" for i in range(450)), encoding="utf-8")
+        self.service.close()
+        self.service = self.make_service(SUBCORTEX_DEFAULT_NUM_CTX="4096")
+        out = self.ask(
+            refs=[str(self.tmp / "a.py"), str(self.tmp / "b.py")],
+            instruction="Summarize both files.",
+            output="summary",
+            model="llama3.1:8b",
+        )
+        self.assertEqual(out["status"], "ok")
+        self.assertTrue(out["checks"]["chunked"])
+        self.assertGreaterEqual(out["checks"]["batches"], 2)
+        self.assertGreaterEqual(self.model_calls, 2)
+
     def test_policy_refusal_for_remote_backend(self) -> None:
         self.service.close()
         self.service = self.make_service(SUBCORTEX_BACKEND_URL="http://10.9.8.7:11434")
@@ -187,6 +203,34 @@ class AskTests(V2Base):
         # outline is not delegation and stays available in the holdout
         outline = self.ask(output="outline")
         self.assertEqual(outline["status"], "ok")
+
+    def test_empty_glob_fails_fast_without_calling_model(self) -> None:
+        with self.assertRaises(SubcortexError) as ctx:
+            self.ask(refs=["no_such_dir/*.py"], output={"fields": {"x": "text"}})
+        self.assertEqual(ctx.exception.error_type, "file_read_error")
+        self.assertEqual(self.model_calls, 0)
+
+    def test_nested_cwd_relative_classify_and_write_to_resolve_against_root(self) -> None:
+        (self.tmp / "items.txt").write_text("T1: login broken\n", encoding="utf-8")
+        (self.tmp / "labels.md").write_text("- `auth`: Sign-in issues\n- `billing`: Invoices\n", encoding="utf-8")
+        nested = self.tmp / ".agents" / "plugins" / "subcortex"
+        nested.mkdir(parents=True)
+        self.reply = json.dumps({"labels": {"T1": "auth"}})
+        prev = os.getcwd()
+        os.chdir(nested)
+        try:
+            out = self.ask(
+                refs=["items.txt", "labels.md"],
+                instruction="Classify.",
+                output={"classify": {"items": "items.txt", "labels": "labels.md"}},
+                write_to="answer.json",
+            )
+        finally:
+            os.chdir(prev)
+        self.assertEqual(out["status"], "ok")
+        self.assertTrue((self.tmp / "answer.json").is_file())
+        self.assertFalse((nested / "answer.json").exists())
+        self.assertEqual(json.loads((self.tmp / "answer.json").read_text()), {"labels": {"T1": "auth"}})
 
 
 class FeedbackAndStatsTests(V2Base):

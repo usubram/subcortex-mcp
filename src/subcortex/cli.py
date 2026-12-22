@@ -11,9 +11,10 @@ import shutil
 import sys
 import time
 import webbrowser
+from pathlib import Path
 from typing import Any
 
-from subcortex import __version__
+from subcortex import __version__, telemetry_export
 from subcortex.config import load_config
 from subcortex.dashboard import DashboardServer
 from subcortex.mcp_server import StreamableHTTPMCPServer, serve_stdio
@@ -272,6 +273,7 @@ def _run_serve(args: argparse.Namespace) -> int:
 
     _configure_logging(config.log_level)
     service = SubcortexService(config)
+    telemetry_export.maybe_export_in_background(config)
     try:
         if config.transport == "http":
             server = StreamableHTTPMCPServer(service, host=config.host, port=config.port)
@@ -281,6 +283,54 @@ def _run_serve(args: argparse.Namespace) -> int:
     finally:
         service.close()
     return 0
+
+
+def _run_telemetry(args: argparse.Namespace) -> int:
+    if args.action == "merge":
+        if not args.out or not args.paths:
+            print("merge needs input paths and --out <fleet.db>", file=sys.stderr)
+            return 2
+        stats = telemetry_export.merge([Path(x).expanduser() for x in args.paths], Path(args.out).expanduser())
+        if args.csv:
+            stats["csv"] = telemetry_export.export_csv(Path(args.out).expanduser(), Path(args.csv).expanduser())
+        print(json.dumps(stats, indent=2))
+        return 0
+    if args.action == "report":
+        if len(args.paths) != 1:
+            print("report needs one merged dataset: subcortex telemetry report fleet.db", file=sys.stderr)
+            return 2
+        db = Path(args.paths[0]).expanduser()
+        if not db.is_file():
+            print(f"merged dataset not found: {db}", file=sys.stderr)
+            return 2
+        rep = telemetry_export.report(db, by=args.by)
+        print(json.dumps(rep, indent=2) if args.json else telemetry_export.format_report(rep))
+        return 0
+    config = load_config(config_path=args.config)
+    if args.action == "status":
+        print(json.dumps(telemetry_export.status(config), indent=2))
+        return 0
+    if args.action == "watch":
+        s = telemetry_export.load_settings(config)
+        print(f"Watching {config.db_path} (export {'required by org' if s.required else 'on' if s.enabled else 'off'}"
+              f", team {s.team or '-'}). Each line is an event as it will be exported. Ctrl-C to stop.",
+              file=sys.stderr, flush=True)
+        try:
+            telemetry_export.watch(config, interval=args.interval, from_start=args.all, as_json=args.json,
+                                   emit=lambda line: print(line, flush=True))
+        except KeyboardInterrupt:
+            pass
+        return 0
+    if args.action == "show":
+        s = telemetry_export.load_settings(config)
+        events, _ = telemetry_export.pending_events(Path(config.db_path), s, limit=max(1, args.limit))
+        for ev in events:
+            print(json.dumps(ev, ensure_ascii=False))
+        return 0
+    # export
+    result = telemetry_export.export(config, force=args.now)
+    print(json.dumps(result, indent=2))
+    return 0 if result.get("reason") != "disabled" else 1
 
 
 def _run_stats(args: argparse.Namespace) -> int:
@@ -577,7 +627,8 @@ def _build_main_parser() -> argparse.ArgumentParser:
             "  ledger        Phase 0 outcome ledger: N, time value and totals vs B1/B2\n"
             "  hook          Claude Code hook handlers (session-start, post-tool-use, config)\n"
             "  otel          OTLP receiver for Claude Code telemetry (serve, config, status)\n"
-            "  outcomes      Per-session cost per outcome and the holdout comparison"
+            "  outcomes      Per-session cost per outcome and the holdout comparison\n"
+            "  telemetry     Fleet telemetry: status, show, watch, export; merge and report collected files"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -590,7 +641,8 @@ def main(argv: list[str] | None = None) -> int:
     args_list = list(sys.argv[1:] if argv is None else argv)
 
     if args_list and args_list[0] in {
-        "serve", "dashboard", "stats", "capabilities", "config", "ledger", "hook", "otel", "outcomes"
+        "serve", "dashboard", "stats", "capabilities", "config", "ledger", "hook", "otel", "outcomes",
+        "telemetry",
     }:
         cmd = args_list[0]
         rest = args_list[1:]
@@ -687,6 +739,29 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--port", type=int, default=None, help="Bind port (default 4318).")
             p.add_argument("--config", default=None, help="Path to TOML configuration file.")
             return _run_otel(p.parse_args(rest))
+
+        if cmd == "telemetry":
+            p = argparse.ArgumentParser(
+                prog="subcortex telemetry",
+                description=(
+                    "Fleet telemetry. On a developer machine: `status` (what is configured and pending), "
+                    "`show` (the exact events the next export writes), `watch` (new events live, as they will be "
+                    "exported), `export` (write them now with --now). "
+                    "Centrally: `merge <collected dirs> --out fleet.db [--csv DIR]` and `report fleet.db`."
+                ),
+            )
+            p.add_argument("action", choices=["status", "show", "watch", "export", "merge", "report"])
+            p.add_argument("paths", nargs="*", help="merge: collected folders or files; report: the merged DB.")
+            p.add_argument("--out", default=None, help="merge: the dataset to create or extend.")
+            p.add_argument("--csv", default=None, help="merge: also write one CSV per event type here.")
+            p.add_argument("--by", choices=["team", "model", "week", "developer", "org"], default="team")
+            p.add_argument("--json", action="store_true", help="report, watch: raw JSON.")
+            p.add_argument("--interval", type=float, default=2.0, help="watch: seconds between looks.")
+            p.add_argument("--all", action="store_true", help="watch: start with past events, not just new ones.")
+            p.add_argument("--now", action="store_true", help="export: do not wait for the interval.")
+            p.add_argument("--limit", type=int, default=20, help="show: at most this many events.")
+            p.add_argument("--config", default=None, help="Path to TOML configuration file.")
+            return _run_telemetry(p.parse_args(rest))
 
         if cmd == "outcomes":
             p = argparse.ArgumentParser(

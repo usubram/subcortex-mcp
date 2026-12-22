@@ -29,6 +29,13 @@ SERVER_INSTRUCTIONS = (
     "- Pass files as `refs` (paths or globs) without reading them first.\n"
     "- Labelling items: output {\"classify\": {\"items\": \"<file>\", \"labels\": \"<the file that defines "
     "them>\" or {label: definition}}}.\n"
+    "- Auditing rules or doc claims: output {\"audit\": {\"rules\": \"<checklist or spec file>\" or {id: def}}} "
+    "or {\"audit\": {\"claims_from\": \"<doc file>\"}}. Checks every rule/claim with evidence first, then "
+    "confirms flagged violations in a second reading.\n"
+    "- Locating code across a repo: output \"locate\" or {\"locate\": {\"questions\": {id: q}}} returns verified "
+    "file + symbol + line slices without reading files into cloud context.\n"
+    "- Mechanical edits / bug fixes / tests: call `edit` with `refs`, `instruction`, optional `context_refs`, "
+    "and `verify` (e.g. test command). Edits run locally with auto-repair and atomic rollback on failure.\n"
     "- Extraction: output {\"fields\": {name: type or {type, after, description}}, \"per\": \"file\"}. Ask for "
     "values, never whether something is present or a list of kinds: null means absent. For which kinds of data "
     "each file holds, ask one field per kind and write them with `write_shape` \"found\".\n"
@@ -84,12 +91,16 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "output": {
                     "description": (
                         "`answer` (default), `summary`, `findings` (quote-checked), `outline` (no model call), "
+                        "`locate` or {\"locate\": {\"questions\": ...}} (AST + lexical codebase locator), "
                         "{\"fields\": {name: type | {type: text|integer|number|boolean|date, after, description}}, "
                         "\"per\": \"file\"|\"item\"} (checked extraction), {\"classify\": {\"items\": file, "
-                        "\"labels\": file | {label: definition} | [label]}}, or {\"json_schema\": {...}}."
+                        "\"labels\": file | {label: definition} | [label]}}, {\"audit\": {\"rules\": file | "
+                        "{id: def} | [id]} | {\"claims_from\": file} | {\"each_file\": check}} (checked "
+                        "rule/claim/per-file audit), or "
+                        "{\"json_schema\": {...}}."
                     ),
                     "oneOf": [
-                        {"type": "string", "enum": ["answer", "summary", "findings", "outline"]},
+                        {"type": "string", "enum": ["answer", "summary", "findings", "outline", "locate"]},
                         {"type": "object", "properties": {"json_schema": {"type": "object"}},
                          "required": ["json_schema"]},
                         {"type": "object", "properties": {"fields": {"type": "object"},
@@ -101,17 +112,57 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                                            "labels": {"type": ["string", "array", "object"]}},
                             "required": ["items", "labels"]}},
                          "required": ["classify"]},
+                        {"type": "object", "properties": {"audit": {
+                            "type": "object",
+                            "properties": {"rules": {"type": ["string", "array", "object"]},
+                                           "claims_from": {"type": "string"},
+                                           "each_file": {"type": ["string", "boolean"]}}}},
+                         "required": ["audit"]},
+                        {"type": "object", "properties": {"locate": {
+                            "type": "object",
+                            "properties": {"questions": {"type": ["object", "array"]}},
+                            "required": ["questions"]}},
+                         "required": ["locate"]},
                     ],
                 },
                 "write_to": {"type": "string", "description": (
-                    "Your answer file: the checked result (`classify` or `fields`) is written there and you get "
-                    "only a receipt.")},
+                    "Your answer file: the checked result (`classify`, `audit`, `locate`, or `fields`) is written "
+                    "there and you get only a receipt.")},
                 "write_key": {"type": "string", "description": "The answer's top-level key, e.g. `routes`."},
                 "write_shape": {"type": "string", "enum": ["values", "found"], "description": (
                     "`fields` only: each record's values, or the fields `found` with a value.")},
                 "max_output_tokens": {"type": "integer", "minimum": 1},
                 "task_class": {"type": "string", "description": "Short label, e.g. `log_triage`."},
                 "model": {"type": "string", "description": "Local model; default is the recommended one."},
+            },
+            "required": ["refs", "instruction"],
+            "additionalProperties": False,
+        },
+        "_meta": _ALWAYS_LOAD,
+    },
+    {
+        "name": "edit",
+        "description": (
+            "Verified local code editing: the local model reads `refs` from disk, applies minimal search/replace "
+            "edits, checks syntax and runs `verify` (e.g. unit tests), auto-repairs locally on failure, and "
+            "returns a compact diff receipt — or rolls back cleanly on failure."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "refs": {"type": "array", "minItems": 1, "items": {"type": "string"},
+                         "description": "Target file paths to edit (must be inside allowed dirs)."},
+                "instruction": {"type": "string", "maxLength": 2000,
+                                "description": "Exact change to apply."},
+                "context_refs": {"type": "array", "items": {"type": "string"},
+                                 "description": "Optional read-only context files (never modified)."},
+                "verify": {"type": ["string", "array"],
+                           "description": "Optional verification command (e.g. `python3 -m unittest discover -s tests`) or `syntax`."},
+                "per_file": {"type": "boolean",
+                             "description": "Edit each target file individually before running `verify` once (auto-enabled when editing > 3 files)."},
+                "max_retries": {"type": "integer", "minimum": 0, "maximum": 3, "default": 2},
+                "task_class": {"type": "string"},
+                "model": {"type": "string"},
             },
             "required": ["refs", "instruction"],
             "additionalProperties": False,
@@ -341,21 +392,29 @@ class MCPProtocolHandler:
                     if isinstance(block, dict)
                 )
                 skip_id: int | None = None
-                if tool_name == "feedback" and not result.get("isError"):
+                io_status = "error" if result.get("isError") else "ok"
+                if not result.get("isError") and tool_name in ("feedback", "ask", "edit"):
                     try:
-                        raw_skip = json.loads(result["content"][0]["text"]).get("skip_id")
-                        skip_id = int(raw_skip) if raw_skip is not None else None
+                        parsed_payload = json.loads(result["content"][0]["text"])
+                        if isinstance(parsed_payload, dict):
+                            if tool_name == "feedback":
+                                raw_skip = parsed_payload.get("skip_id")
+                                skip_id = int(raw_skip) if raw_skip is not None else None
+                            elif tool_name in ("ask", "edit"):
+                                ask_status = parsed_payload.get("status")
+                                if ask_status in ("refused", "failed"):
+                                    io_status = ask_status
                     except (KeyError, IndexError, TypeError, ValueError):
                         skip_id = None
                 self.service.record_tool_io(
                     tool_name=tool_name,
-                    status="error" if result.get("isError") else "ok",
+                    status=io_status,
                     accepted_at=accepted_at,
                     returned_at=accepted_at + blocked,
                     blocked_seconds=blocked,
                     args_bytes=args_bytes,
                     result_bytes=result_bytes,
-                    call_id=self.service.last_call_id if tool_name == "ask" else None,
+                    call_id=self.service.last_call_id if tool_name in ("ask", "edit") else None,
                     skip_id=skip_id,
                 )
         except Exception:  # pragma: no cover - measurement must never fail a tool call
@@ -392,7 +451,23 @@ class MCPProtocolHandler:
                     write_key=arguments.get("write_key"),
                     write_shape=arguments.get("write_shape"),
                 )
-                meta = {k: payload.get(k) for k in ("status", "output", "model")}
+                meta = {k: payload.get(k) for k in ("status", "output", "model", "local_calls")}
+                meta["write_to"] = isinstance(payload.get("result"), dict) and bool(payload["result"].get("written_to"))
+                meta["cached"] = bool(payload.get("cached"))
+                if payload.get("refusal"):
+                    meta["refusal"] = payload["refusal"]["code"]
+            elif tool_name == "edit":
+                payload = self.service.edit(
+                    refs=arguments.get("refs"),
+                    instruction=arguments.get("instruction"),
+                    context_refs=arguments.get("context_refs"),
+                    verify=arguments.get("verify"),
+                    per_file=arguments.get("per_file"),
+                    max_retries=arguments.get("max_retries", 2),
+                    task_class=arguments.get("task_class"),
+                    model=arguments.get("model"),
+                )
+                meta = {k: payload.get(k) for k in ("status", "model", "local_calls", "attempts")}
                 if payload.get("refusal"):
                     meta["refusal"] = payload["refusal"]["code"]
             elif tool_name == "feedback":

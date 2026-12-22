@@ -58,6 +58,7 @@ ESCALATION_REASON_CODES = frozenset({"prior_low_quality"})
 
 WINDOW_SECONDS: dict[str, float | None] = {
     "session": None,
+    "1h": 3600.0,
     "24h": 86400.0,
     "7d": 7 * 86400.0,
     "30d": 30 * 86400.0,
@@ -433,6 +434,9 @@ def build_ledger_report(
     w_cf_assumed = config.assumed_cloud_turn_seconds  # n_rt = 1 native read round trip, E = 0
     rates_cache: dict[str, dict[str, Any] | None] = {}
 
+    preflight_refusals = sum(1 for c in calls if c.error_type == "context_overflow")
+    calls = [c for c in calls if c.error_type != "context_overflow"]
+
     rows: list[dict[str, Any]] = []
     for c in calls:
         c.degenerate_reason = _degenerate_reason(c)
@@ -498,7 +502,8 @@ def build_ledger_report(
             W_cf = 1 * rates["t_turn_s"]
             c.prov["W_cf"] = "measured"
         else:
-            W_cf = w_cf_assumed
+            # Counterfactual inline cloud turn: round-trip overhead + cloud generation time for A tokens.
+            W_cf = w_cf_assumed + (A / config.assumed_cloud_output_tps if config.assumed_cloud_output_tps > 0 else 0.0)
             c.prov["W_cf"] = "assumed"
         theta1 = c_eng * (s * W_cf - c.blocked_seconds)
 
@@ -630,7 +635,8 @@ def build_ledger_report(
             "cloud_bytes_per_token": bpt,
             "engineer_cost_per_second": round(c_eng, 6),
             "W_cf_read_seconds": w_cf_assumed,
-            "W_cf_source": "measured per session from client OpenTelemetry when available, else assumed",
+            "W_cf_cloud_output_tps": config.assumed_cloud_output_tps,
+            "W_cf_source": "measured per session from client OpenTelemetry when available, else turn + A/tps",
             "energy": "assumed" if energy_on else "unset",
             "hardware_cost_mode": config.hardware_cost_mode,
             "theta_B2": "not modelled in Phase 0",
@@ -639,6 +645,7 @@ def build_ledger_report(
         "groups": groups,
         "coverage": {
             "calls": len(rows),
+            "preflight_refusals": preflight_refusals,
             "linked_to_client_session": sum(1 for r in rows if r["linked_to_client_session"]),
             "native_read_hook_seen": native_hook_installed,
             "provenance": {t: dict(v) for t, v in sorted(provenance_coverage.items())},

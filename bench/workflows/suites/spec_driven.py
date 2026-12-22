@@ -494,14 +494,17 @@ def _ids(xs: Any) -> set[str]:
 
 def _local_drift(lm: Local) -> dict[str, Any]:
     violated: set[str] = set()
-    schema = {"type": "object", "properties": {"violated": {"type": "array", "items": {"type": "string"}}},
-              "required": ["violated"]}
     for cap, spec in SPECS.items():
-        res = lm.ask_json([lm.path(spec), *map(lm.path, SPEC_CODE[cap])],
-                          "The first file is a spec with requirement ids (e.g. TASKS-001). The other files are the "
-                          "code. List the ids of requirements the code does NOT satisfy. Check each number and "
-                          "behaviour exactly. Ids only.", schema, 300, "spec_drift")
-        violated |= _ids((res or {}).get("violated"))
+        spec_path = lm.path(spec)
+        res = lm.ask(
+            [spec_path, *map(lm.path, SPEC_CODE[cap])],
+            "Check every requirement in the spec against the code files. Verify exact numbers, constants, "
+            "status codes and behavior.",
+            {"audit": {"rules": spec_path}},
+            task_class="spec_drift",
+        )
+        got = ((res.get("result") or {}).get("violated") or []) if res.get("status") == "ok" else []
+        violated |= _ids(got)
     return {"violated": sorted(violated)}
 
 

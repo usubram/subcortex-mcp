@@ -843,6 +843,12 @@ class SubcortexService:
 
         return run_ask(self, **kwargs)
 
+    def edit(self, **kwargs: Any) -> dict[str, Any]:
+        """v2 `edit`: verified local editing with syntax + test check and atomic rollback."""
+        from subcortex.edit import run_edit
+
+        return run_edit(self, **kwargs)
+
     def capabilities(self) -> dict[str, Any]:
         """v2 `capabilities` envelope: see subcortex.capabilities."""
         from subcortex.capabilities import build_capabilities

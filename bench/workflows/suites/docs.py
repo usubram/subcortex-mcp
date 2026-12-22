@@ -253,16 +253,17 @@ def _score_api(a: Any, truth: dict[str, list[str]]) -> dict[str, Any]:
 
 def _local_stale(lm: Local) -> dict[str, Any]:
     stale = []
-    schema = {"type": "object", "properties": {"stale": {"type": "array", "items": {"type": "object", "properties": {
-        "quote": {"type": "string"}, "why": {"type": "string"}}, "required": ["quote", "why"]}}}, "required": ["stale"]}
     code = [lm.path(f) for f in ("geokit/distance.py", "geokit/units.py", "geokit/geohash.py", "geokit/cli.py")]
     for doc in ("README.md", "docs/usage.md", "docs/api.md"):
-        res = lm.ask_json([lm.path(doc), *code],
-                          f"The first file is documentation ({doc}); the others are the current code. Quote every "
-                          "statement in the documentation that no longer matches the code (wrong names, defaults, "
-                          "flags, return types, functions that do not exist). Quote the doc text exactly.",
-                          schema, 500, "doc_drift")
-        for item in (res or {}).get("stale") or []:
+        doc_path = lm.path(doc)
+        res = lm.ask(
+            [doc_path, *code],
+            f"Audit {doc} against the current code (names, defaults, flags, return types, removed functions).",
+            {"audit": {"claims_from": doc_path}},
+            task_class="doc_drift",
+        )
+        findings = ((res.get("result") or {}).get("findings") or []) if res.get("status") == "ok" else []
+        for item in findings:
             stale.append({"file": doc, "quote": item.get("quote", "")})
     return {"stale": stale}
 

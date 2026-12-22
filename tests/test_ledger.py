@@ -253,6 +253,26 @@ class RetryAndDisplacementTests(unittest.TestCase):
         calls = _by_id(build_ledger_report(self.store, _config(self.db), now=T0 + 5000))
         self.assertEqual(calls[a]["s"], 1)
 
+    def test_preflight_context_overflow_excluded_from_failures_and_wcf_includes_output_tps(self) -> None:
+        err = _record(session_id="s", created_at=T0, task_tag="summary", status="error", files=["/r/big.py"])
+        err.error_type = "context_overflow"
+        err.total_latency_ms = 0.0
+        err.bytes_returned_to_cloud = 0
+        self.store.record_call(err)
+
+        ok = _record(session_id="s", created_at=T0 + 5, task_tag="summary", status="ok", files=["/r/part1.py"])
+        ok.bytes_read_locally = 14_000
+        ok.bytes_returned_to_cloud = 2_100  # A = 2100 / 3.5 = 600 tokens -> 600 / 60 tps = 10s + 3s = 13s W_cf
+        ok.total_latency_ms = 12_000.0
+        self.store.record_call(ok)
+
+        rep = build_ledger_report(self.store, _config(self.db), now=T0 + 60)
+        self.assertEqual(rep["totals"]["calls"], 1)
+        self.assertEqual(rep["totals"]["successes"], 1)
+        self.assertEqual(rep["coverage"]["preflight_refusals"], 1)
+        self.assertAlmostEqual(rep["calls"][0]["seconds"]["W_cf"], 13.0, places=2)
+        self.assertGreater(rep["totals"]["B1"]["theta_h1"], 0.0)
+
     def test_native_read_removes_credit_for_that_file(self) -> None:
         rec = _record(session_id="srv", created_at=T0, task_tag="audit", files=["/r/a.py", "/r/b.py"])
         rec.file_bytes = {"/r/a.py": 3500, "/r/b.py": 7000}

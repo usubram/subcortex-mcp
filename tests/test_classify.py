@@ -57,6 +57,12 @@ class ClassifyTests(V2Base):
         self.assertIn("login: Cannot sign in", prompt)  # definitions reach the model
         self.assertIn("sign-in and SSO", prompt)  # and so do the context refs
 
+    def test_check_counts_reach_telemetry_without_ids_or_labels(self):
+        self.run_classify(20)
+        row = self.service.telemetry._conn.execute(
+            "SELECT checks_json FROM delegation_calls WHERE checks_json IS NOT NULL").fetchone()
+        self.assertEqual(json.loads(row[0]), {"items": 20, "labelled": 20, "retried": 0})
+
     def test_items_a_batch_leaves_out_are_asked_again(self):
         self.skip = {"F003"}
         res = self.run_classify(10)
