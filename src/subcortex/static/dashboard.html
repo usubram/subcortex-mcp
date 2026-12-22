@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>subcortex — Local LLM Delegation Analytics</title>
+  <title>subcortex — Local LLM ROI &amp; Outcome Ledger</title>
   <link rel="stylesheet" href="/dashboard/dashboard.css" />
 </head>
 <body>
@@ -15,10 +15,10 @@
         <div>
           <div class="brand-title-row">
             <h1>subcortex</h1>
-            <span class="badge badge-muted" id="version-badge">v0.1.0</span>
+            <span class="badge badge-muted" id="version-badge">v0.2.0</span>
             <span class="status-dot" id="live-dot" title="Connected"></span>
           </div>
-          <p class="brand-sub" id="db-path-label">Local LLM Delegation Telemetry &amp; ROI Console</p>
+          <p class="brand-sub" id="db-path-label">Local LLM Outcome Ledger &amp; Telemetry</p>
         </div>
       </div>
 
@@ -38,7 +38,7 @@
         <button id="btn-export-csv" class="btn btn-secondary" type="button" title="Export filtered calls as CSV">
           ↓ CSV
         </button>
-        <button id="btn-export-json" class="btn btn-secondary" type="button" title="Export analytics and calls as JSON">
+        <button id="btn-export-json" class="btn btn-secondary" type="button" title="Export analytics, ledger, outcomes &amp; calls as JSON">
           ↓ JSON
         </button>
         <button id="btn-theme" class="btn btn-ghost" type="button" title="Toggle Light / Dark mode">
@@ -47,8 +47,23 @@
       </div>
     </header>
 
-    <!-- Filter & Period Controls -->
-    <section class="filter-bar" aria-label="Analytics filters">
+    <!-- Primary Navigation Bar + Period Controls -->
+    <nav class="main-nav-bar" aria-label="Primary dashboard views">
+      <div class="nav-tabs" id="main-nav-tabs" role="tablist">
+        <button class="nav-tab active" data-view="overview" type="button" role="tab">
+          Overview
+        </button>
+        <button class="nav-tab" data-view="ledger" type="button" role="tab">
+          Outcome Ledger <span class="tab-count" id="nav-ledger-badge">B1/B2</span>
+        </button>
+        <button class="nav-tab" data-view="outcomes" type="button" role="tab">
+          Holdout &amp; Outcomes <span class="tab-count" id="nav-outcomes-badge">0</span>
+        </button>
+        <button class="nav-tab" data-view="activity" type="button" role="tab">
+          Activity &amp; Diagnostics <span class="tab-count" id="nav-activity-badge">0</span>
+        </button>
+      </div>
+
       <div class="period-pills" role="group" aria-label="Time period">
         <button class="pill" data-period="1h" type="button">1h</button>
         <button class="pill" data-period="24h" type="button">24h</button>
@@ -57,7 +72,10 @@
         <button class="pill" data-period="all" type="button">All time</button>
         <button class="pill" data-period="session" type="button">Latest session</button>
       </div>
+    </nav>
 
+    <!-- Secondary Filter & Pricing Bar -->
+    <section class="filter-bar compact-filter-bar" aria-label="Analytics filters">
       <div class="filter-controls">
         <select id="filter-model" class="input-select" aria-label="Filter by model">
           <option value="">All models</option>
@@ -82,21 +100,21 @@
       </div>
 
       <div class="pricing-sim">
-        <span class="control-label">Compare cloud pricing:</span>
+        <span class="control-label">Cloud baseline:</span>
         <select id="whatif-model" class="input-select compact" aria-label="Reference cloud pricing model">
-          <option value="">Recorded reference</option>
+          <option value="">Configured reference</option>
         </select>
         <span class="pricing-rates" id="pricing-rates-label">—</span>
       </div>
     </section>
 
-    <!-- Empty State Banner (hidden when data exists) -->
+    <!-- Empty State Banner -->
     <section id="empty-state" class="empty-banner hidden">
       <div class="empty-icon">◎</div>
       <div>
         <h2>No delegation telemetry in this window yet</h2>
         <p>
-          Invoke <code>run_local_llm</code> via your MCP client (Antigravity CLI, Claude Code, etc.),
+          Invoke <code>ask</code> or <code>edit</code> via your MCP client (Antigravity, Claude Code, etc.),
           or switch the time range to <strong>All time</strong> if you have older calls.
         </p>
       </div>
@@ -105,303 +123,492 @@
     <!-- Error Banner -->
     <section id="error-banner" class="error-banner hidden" role="alert"></section>
 
-    <!-- KPI Strip -->
-    <section class="kpi-grid" aria-label="Key Performance Indicators">
-      <article class="kpi-card kpi-accent-green">
-        <div class="kpi-header">
-          <span class="kpi-label">Net Cloud Cost Avoided</span>
-          <span class="kpi-tag" id="kpi-pricing-tag">ref</span>
+    <!-- ====================================================================== VIEW 1: OVERVIEW -->
+    <div id="view-overview" class="view-section">
+      <!-- Executive ROI Verdict Banner -->
+      <section class="verdict-banner" id="roi-verdict-banner" aria-label="ROI summary">
+        <div class="verdict-left">
+          <span class="verdict-pill neutral" id="verdict-pill">AWAITING DATA</span>
+          <div>
+            <div class="verdict-headline" id="verdict-headline">Waiting for ledger telemetry…</div>
+            <div class="verdict-sub" id="verdict-sub">Comparing local delegation against frontier inline (B1) and cheap worker (B2).</div>
+          </div>
         </div>
-        <div class="kpi-value" id="kpi-net-savings">$0.0000</div>
-        <div class="kpi-sub" id="kpi-savings-sub">Gross $0.0000 · Rework $0.0000</div>
-      </article>
-
-      <article class="kpi-card kpi-accent-blue">
-        <div class="kpi-header">
-          <span class="kpi-label">Delegations &amp; First-Pass Yield</span>
-          <span class="kpi-tag" id="kpi-sessions-tag">0 sessions</span>
+        <div class="verdict-actions">
+          <button class="btn btn-secondary compact" type="button" data-jump-view="ledger">Inspect Ledger →</button>
+          <button class="btn btn-ghost compact" type="button" data-jump-view="activity">View Calls</button>
         </div>
-        <div class="kpi-value" id="kpi-calls">0</div>
-        <div class="kpi-sub" id="kpi-calls-sub">Success — · First-pass — · Rework —</div>
-      </article>
+      </section>
 
-      <article class="kpi-card kpi-accent-indigo">
-        <div class="kpi-header">
-          <span class="kpi-label">Context Offloaded (Pass-by-Ref)</span>
-          <span class="kpi-tag" id="kpi-compression-tag">—</span>
-        </div>
-        <div class="kpi-value" id="kpi-bytes-saved">0 B</div>
-        <div class="kpi-sub" id="kpi-bytes-sub">0 B local → 0 B cloud · 0 files</div>
-      </article>
+      <!-- 4-Card Executive KPI Strip -->
+      <section class="kpi-grid-4" aria-label="Key Performance Indicators">
+        <article class="kpi-card kpi-accent-green">
+          <div class="kpi-header">
+            <span class="kpi-label">Ledger Net Token Savings (B1)</span>
+            <span class="kpi-tag" id="kpi-pricing-tag">B1</span>
+          </div>
+          <div class="kpi-value" id="kpi-net-savings">$0.0000</div>
+          <div class="kpi-sub" id="kpi-savings-sub">Gross $0.0000 · Overhead $0.0000 · B2 $0.0000</div>
+        </article>
 
-      <article class="kpi-card kpi-accent-cyan">
-        <div class="kpi-header">
-          <span class="kpi-label">Local Tokens Processed</span>
-          <span class="kpi-tag" id="kpi-token-ratio-tag">in/out</span>
-        </div>
-        <div class="kpi-value" id="kpi-tokens">0</div>
-        <div class="kpi-sub" id="kpi-tokens-sub">0 prompt · 0 completion</div>
-      </article>
+        <article class="kpi-card kpi-accent-cyan">
+          <div class="kpi-header">
+            <span class="kpi-label">Fully Loaded Net (N + Θ, h=1)</span>
+            <span class="kpi-tag" id="kpi-theta-tag">time incl.</span>
+          </div>
+          <div class="kpi-value" id="kpi-loaded-net">$0.0000</div>
+          <div class="kpi-sub" id="kpi-loaded-sub">Time Θ $0.0000 · Blocked 0s</div>
+        </article>
 
-      <article class="kpi-card kpi-accent-amber">
-        <div class="kpi-header">
-          <span class="kpi-label">Speed &amp; Latency</span>
-          <span class="kpi-tag" id="kpi-tps-tag">— tok/s</span>
-        </div>
-        <div class="kpi-value" id="kpi-latency">—</div>
-        <div class="kpi-sub" id="kpi-latency-sub">p95 — · Warm TTFT — · Cold —</div>
-      </article>
+        <article class="kpi-card kpi-accent-blue">
+          <div class="kpi-header">
+            <span class="kpi-label">Verified Success &amp; Activity</span>
+            <span class="kpi-tag" id="kpi-sessions-tag">0 sessions</span>
+          </div>
+          <div class="kpi-value" id="kpi-calls">0</div>
+          <div class="kpi-sub" id="kpi-calls-sub">Success — · LB95 — · Bloat 0 · Skips 0</div>
+        </article>
 
-      <article class="kpi-card kpi-accent-rose">
-        <div class="kpi-header">
-          <span class="kpi-label">Friction &amp; MCP Activity</span>
-          <span class="kpi-tag" id="kpi-cold-tag">0 cold</span>
-        </div>
-        <div class="kpi-value" id="kpi-wasted-time">0s</div>
-        <div class="kpi-sub" id="kpi-friction-sub">Wasted on errors/rework · 0 MCP events</div>
-      </article>
-    </section>
+        <article class="kpi-card kpi-accent-indigo">
+          <div class="kpi-header">
+            <span class="kpi-label">Context Offloaded &amp; Speed</span>
+            <span class="kpi-tag" id="kpi-compression-tag">—</span>
+          </div>
+          <div class="kpi-value" id="kpi-bytes-saved">0 B</div>
+          <div class="kpi-sub" id="kpi-bytes-sub">0 tok · p50 — · — tok/s</div>
+        </article>
+      </section>
 
-    <!-- Primary Charts Row -->
-    <section class="charts-grid">
-      <article class="panel panel-wide">
+      <!-- Primary Overview Row: Trend Chart + Tool & Task ROI Summary -->
+      <section class="overview-main-grid">
+        <article class="panel panel-wide">
+          <div class="panel-header">
+            <div>
+              <h3>Savings &amp; Activity Over Time</h3>
+              <p class="panel-sub" id="ts-subtitle">Bucketed chronologically</p>
+            </div>
+            <div class="tab-pills" id="ts-metric-tabs" role="tablist">
+              <button class="tab-pill active" data-metric="savings" type="button">Savings ($)</button>
+              <button class="tab-pill" data-metric="calls" type="button">Calls</button>
+              <button class="tab-pill" data-metric="tokens" type="button">Tokens</button>
+              <button class="tab-pill" data-metric="context" type="button">Context Bytes</button>
+              <button class="tab-pill" data-metric="latency" type="button">Latency / TTFT</button>
+            </div>
+          </div>
+          <div class="chart-legend" id="ts-legend"></div>
+          <div class="chart-stage" id="ts-chart-container"></div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h3>MCP Tool &amp; Skip Mix</h3>
+              <p class="panel-sub">Delegated tools vs skipped work</p>
+            </div>
+            <span class="badge badge-muted" id="overview-mcp-badge">0 events</span>
+          </div>
+          <div id="overview-tool-mix" class="diag-list"></div>
+          <div class="divider-label">Top Skip Reasons</div>
+          <div id="overview-skip-mix" class="diag-list"></div>
+        </article>
+      </section>
+
+      <!-- Overview Task-Class ROI Table -->
+      <section class="panel">
         <div class="panel-header">
           <div>
-            <h3>Usage &amp; Benefit Over Time</h3>
-            <p class="panel-sub" id="ts-subtitle">Bucketed chronologically</p>
+            <h3>ROI by Task Class (Ledger B1 &amp; B2)</h3>
+            <p class="panel-sub">Click any row to filter · Combines ledger P&amp;L with pass-by-reference offload</p>
           </div>
-          <div class="tab-pills" id="ts-metric-tabs" role="tablist">
-            <button class="tab-pill active" data-metric="calls" type="button">Calls</button>
-            <button class="tab-pill" data-metric="savings" type="button">Savings ($)</button>
-            <button class="tab-pill" data-metric="tokens" type="button">Tokens</button>
-            <button class="tab-pill" data-metric="context" type="button">Context Bytes</button>
-            <button class="tab-pill" data-metric="latency" type="button">Latency / TTFT</button>
-          </div>
-        </div>
-        <div class="chart-legend" id="ts-legend"></div>
-        <div class="chart-stage" id="ts-chart-container"></div>
-      </article>
-
-      <article class="panel">
-        <div class="panel-header">
-          <div>
-            <h3>When It's Invoked</h3>
-            <p class="panel-sub">UTC Day × Hour activity heatmap</p>
-          </div>
-          <span class="badge badge-muted" id="heatmap-peak-badge">Peak: —</span>
-        </div>
-        <div class="heatmap-stage" id="heatmap-container"></div>
-        <div class="heatmap-footer">
-          <span class="muted">Less</span>
-          <span class="heat-swatch lvl-0"></span>
-          <span class="heat-swatch lvl-1"></span>
-          <span class="heat-swatch lvl-2"></span>
-          <span class="heat-swatch lvl-3"></span>
-          <span class="heat-swatch lvl-4"></span>
-          <span class="muted">More calls</span>
-        </div>
-      </article>
-    </section>
-
-    <!-- Breakdown Row: Task Tags + Model Comparison -->
-    <section class="two-col-grid">
-      <article class="panel">
-        <div class="panel-header">
-          <div>
-            <h3>Benefit by Task Tag</h3>
-            <p class="panel-sub">Click a tag to filter · ROI verdict weighs success, rework &amp; offload</p>
-          </div>
+          <button class="btn btn-ghost compact" type="button" data-jump-view="ledger">Full Ledger Breakdown →</button>
         </div>
         <div class="table-wrap">
           <table class="data-table" id="tag-table">
             <thead>
               <tr>
-                <th>Task Tag</th>
+                <th>Task Class</th>
                 <th class="num">Calls</th>
-                <th class="num">1st-Pass</th>
-                <th class="num">Rework</th>
+                <th class="num">Verified Success</th>
+                <th class="num">Rework / Bloat</th>
                 <th class="num">Offload</th>
-                <th class="num">Net Saved</th>
+                <th class="num">B1 Net (N)</th>
+                <th class="num">B1 Total (N+Θ)</th>
+                <th class="num">B2 Net (N₂)</th>
                 <th>Verdict</th>
               </tr>
             </thead>
             <tbody></tbody>
           </table>
         </div>
-      </article>
+      </section>
+    </div>
 
-      <article class="panel">
+    <!-- ====================================================================== VIEW 2: OUTCOME LEDGER -->
+    <div id="view-ledger" class="view-section hidden">
+      <!-- Side-by-side B1 vs B2 Accounting Waterfall -->
+      <section class="two-col-grid">
+        <article class="panel ledger-card">
+          <div class="panel-header">
+            <div>
+              <h3>Baseline B1 — Frontier Model Inline</h3>
+              <p class="panel-sub" id="ledger-b1-meta">Reference frontier model pricing</p>
+            </div>
+            <span class="badge badge-blue" id="ledger-b1-badge">B1</span>
+          </div>
+          <div class="waterfall-list" id="ledger-b1-waterfall"></div>
+        </article>
+
+        <article class="panel ledger-card">
+          <div class="panel-header">
+            <div>
+              <h3>Baseline B2 — Cheap Cloud Worker</h3>
+              <p class="panel-sub" id="ledger-b2-meta">Cheap worker pricing (tokens only)</p>
+            </div>
+            <span class="badge badge-indigo" id="ledger-b2-badge">B2</span>
+          </div>
+          <div class="waterfall-list" id="ledger-b2-waterfall"></div>
+        </article>
+      </section>
+
+      <!-- Grouped Ledger Table -->
+      <section class="panel">
         <div class="panel-header">
           <div>
-            <h3>Model Performance &amp; Efficiency</h3>
-            <p class="panel-sub">Click a model to filter · Warm vs cold TTFT &amp; throughput</p>
+            <h3>Outcome Ledger Breakdown</h3>
+            <p class="panel-sub" id="ledger-scope-label">Per-call resolved ledger (retries, escalations &amp; displaced reads reconciled)</p>
+          </div>
+          <div class="tab-pills" id="ledger-group-tabs" role="tablist">
+            <button class="tab-pill active" data-by="task_class" type="button">By Task Class</button>
+            <button class="tab-pill" data-by="model" type="button">By Model</button>
+            <button class="tab-pill" data-by="session" type="button">By Session</button>
+            <button class="tab-pill" data-by="day" type="button">By Day</button>
           </div>
         </div>
         <div class="table-wrap">
-          <table class="data-table" id="model-table">
+          <table class="data-table" id="ledger-groups-table">
             <thead>
               <tr>
-                <th>Model</th>
+                <th id="ledger-group-col">Task Class</th>
                 <th class="num">Calls</th>
-                <th class="num">Tok/s</th>
-                <th class="num">Warm / Cold TTFT</th>
-                <th class="num">p50 / p95 Lat</th>
-                <th class="num">1st-Pass</th>
-                <th class="num">Net Saved</th>
+                <th class="num">Success (LB95%)</th>
+                <th class="num">Strict Acc.</th>
+                <th class="num">Bloat</th>
+                <th class="num">Blocked</th>
+                <th class="num">B1 Gross (G)</th>
+                <th class="num">B1 Overhead (O)</th>
+                <th class="num">B1 Net (N)</th>
+                <th class="num">Time (Θ)</th>
+                <th class="num">B1 Total (N+Θ)</th>
+                <th class="num">B2 Net (N₂)</th>
+                <th>Verdict</th>
               </tr>
             </thead>
             <tbody></tbody>
           </table>
         </div>
-      </article>
-    </section>
+      </section>
 
-    <!-- Diagnostics Row: Rework, Errors, MCP Tool Events -->
-    <section class="three-col-grid">
-      <article class="panel">
-        <div class="panel-header">
+      <!-- Provenance & Measurement Quality -->
+      <section class="two-col-grid">
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h3>Measurement Provenance</h3>
+              <p class="panel-sub">Observed vs estimated vs assumed terms (never silently mixed)</p>
+            </div>
+            <span class="badge badge-muted" id="ledger-coverage-badge">0 calls</span>
+          </div>
+          <div id="ledger-provenance-grid" class="provenance-grid"></div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h3>Ledger Assumptions &amp; Coverage</h3>
+              <p class="panel-sub">Active parameters used to resolve N and Θ</p>
+            </div>
+          </div>
+          <div id="ledger-assumptions-list" class="diag-list"></div>
+        </article>
+      </section>
+    </div>
+
+    <!-- ====================================================================== VIEW 3: HOLDOUT & OUTCOMES -->
+    <div id="view-outcomes" class="view-section hidden">
+      <!-- Holdout Experiment Status Banner -->
+      <section class="verdict-banner" id="outcomes-status-banner">
+        <div class="verdict-left">
+          <span class="verdict-pill neutral" id="outcomes-pill">HOLDOUT</span>
           <div>
-            <h3>Rework Diagnostics</h3>
-            <p class="panel-sub">Why calls triggered rework heuristics</p>
+            <div class="verdict-headline" id="outcomes-headline">Loading holdout experiment…</div>
+            <div class="verdict-sub" id="outcomes-sub">Randomized treatment vs holdout comparison on fully loaded cost per outcome (FCPSO).</div>
           </div>
         </div>
-        <div id="rework-list" class="diag-list"></div>
-      </article>
-
-      <article class="panel">
-        <div class="panel-header">
-          <div>
-            <h3>Errors &amp; Timeouts</h3>
-            <p class="panel-sub">Failure modes &amp; time lost</p>
+        <div class="verdict-actions">
+          <div class="tab-pills" id="outcome-metric-tabs" role="tablist">
+            <button class="tab-pill active" data-outcome="commits" type="button">Commits</button>
+            <button class="tab-pill" data-outcome="commits_and_prs" type="button">Commits + PRs</button>
           </div>
         </div>
-        <div id="error-list" class="diag-list"></div>
-      </article>
+      </section>
 
-      <article class="panel">
+      <!-- Treatment vs Holdout Arm Table -->
+      <section class="panel">
         <div class="panel-header">
           <div>
-            <h3>MCP Tool Invocations &amp; Skips</h3>
-            <p class="panel-sub">All tools exposed &amp; skipped delegation reasons</p>
+            <h3>Treatment vs Holdout Arms (Cost per Outcome)</h3>
+            <p class="panel-sub">Measured from client OpenTelemetry + local ledger · Ratio &lt; 1.0 means delegation lowers cost</p>
           </div>
+          <span class="badge badge-muted" id="outcomes-sizing-badge">Sizing: —</span>
         </div>
-        <div id="tool-events-list" class="diag-list"></div>
-        <div id="skips-list" class="diag-list" style="margin-top:12px"></div>
-      </article>
-    </section>
-
-    <!-- Bottom Tabbed Explorer -->
-    <section class="panel explorer-panel">
-      <div class="panel-header explorer-header">
-        <div class="tab-pills" id="explorer-tabs" role="tablist">
-          <button class="tab-pill active" data-tab="calls" type="button">
-            Invocation Log <span class="tab-count" id="calls-count-badge">0</span>
-          </button>
-          <button class="tab-pill" data-tab="skips" type="button">
-            Skipped Delegations <span class="tab-count" id="skips-count-badge">0</span>
-          </button>
-          <button class="tab-pill" data-tab="sessions" type="button">
-            Sessions <span class="tab-count" id="sessions-count-badge">0</span>
-          </button>
-          <button class="tab-pill" data-tab="capabilities" type="button">
-            Live Hardware &amp; Models
-          </button>
-        </div>
-
-        <div class="explorer-tools" id="calls-search-wrap">
-          <input
-            type="search"
-            id="calls-search"
-            class="input-text"
-            placeholder="Search instruction, file path, model, error, session..."
-            aria-label="Search invocations"
-          />
-        </div>
-      </div>
-
-      <!-- Tab: Invocation Log -->
-      <div id="tab-calls" class="tab-body">
         <div class="table-wrap">
-          <table class="data-table clickable-rows" id="calls-table">
+          <table class="data-table" id="outcomes-arms-table">
             <thead>
               <tr>
-                <th>Time (UTC)</th>
-                <th>Model</th>
-                <th>Task Tag</th>
-                <th>Instruction / Files</th>
-                <th>Flags</th>
-                <th class="num">Tokens</th>
-                <th class="num">Offload</th>
-                <th class="num">TTFT / Lat</th>
-                <th class="num">Tok/s</th>
-                <th class="num">Net Saved</th>
+                <th>Arm</th>
+                <th class="num">Sessions</th>
+                <th class="num">Outcomes (K)</th>
+                <th class="num">Cloud Spend</th>
+                <th class="num">CPSO</th>
+                <th class="num">FCPSO (h=1)</th>
+                <th class="num">FCPSO (h=0)</th>
+                <th class="num">Busy s / K</th>
+                <th class="num">Compactions / Sess</th>
+                <th class="num">Rate-Limit / Sess</th>
               </tr>
             </thead>
             <tbody></tbody>
           </table>
         </div>
-        <div class="pagination-bar">
-          <span id="pagination-info" class="muted">Showing 0 of 0</span>
-          <div class="pagination-buttons">
-            <button id="btn-prev-page" class="btn btn-secondary compact" type="button">← Prev</button>
-            <button id="btn-next-page" class="btn btn-secondary compact" type="button">Next →</button>
-          </div>
-        </div>
-      </div>
+      </section>
 
-      <!-- Tab: Skipped Delegations -->
-      <div id="tab-skips" class="tab-body hidden">
+      <!-- Client Sessions Outcome Table -->
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h3>Client Sessions (Outcomes &amp; Ledger)</h3>
+            <p class="panel-sub">Per-session cloud spend, local delegations, and compactions</p>
+          </div>
+          <span class="badge badge-muted" id="outcomes-sessions-badge">0 sessions</span>
+        </div>
         <div class="table-wrap">
-          <table class="data-table" id="skips-table">
+          <table class="data-table" id="outcomes-sessions-table">
             <thead>
               <tr>
-                <th>Time (UTC)</th>
                 <th>Session</th>
-                <th>Reason</th>
-                <th>Task Tag</th>
-                <th>Candidate Files</th>
-                <th>Explanation / Note</th>
+                <th>Arm</th>
+                <th>Started (UTC)</th>
+                <th class="num">Outcomes</th>
+                <th class="num">Delegations</th>
+                <th class="num">Cloud Spend</th>
+                <th class="num">Ledger B1 N</th>
+                <th class="num">FCPSO (h=1)</th>
+                <th class="num">Compactions</th>
               </tr>
             </thead>
             <tbody></tbody>
           </table>
         </div>
-      </div>
+      </section>
+    </div>
 
-      <!-- Tab: Sessions -->
-      <div id="tab-sessions" class="tab-body hidden">
-        <div class="table-wrap">
-          <table class="data-table" id="sessions-table">
-            <thead>
-              <tr>
-                <th>Session ID</th>
-                <th>Last Activity (UTC)</th>
-                <th class="num">Duration</th>
-                <th class="num">Calls</th>
-                <th class="num">Rework</th>
-                <th class="num">Tokens</th>
-                <th class="num">Local Read</th>
-                <th class="num">Net Saved</th>
-                <th>Models / Tags</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>
+    <!-- ====================================================================== VIEW 4: ACTIVITY & DIAGNOSTICS -->
+    <div id="view-activity" class="view-section hidden">
+      <!-- Model Performance + Activity Heatmap -->
+      <section class="charts-grid">
+        <article class="panel panel-wide">
+          <div class="panel-header">
+            <div>
+              <h3>Model Performance &amp; Efficiency</h3>
+              <p class="panel-sub">Click a model to filter · Warm vs cold TTFT &amp; throughput</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="model-table">
+              <thead>
+                <tr>
+                  <th>Model</th>
+                  <th class="num">Calls</th>
+                  <th class="num">Tok/s</th>
+                  <th class="num">Warm / Cold TTFT</th>
+                  <th class="num">p50 / p95 Lat</th>
+                  <th class="num">1st-Pass</th>
+                  <th class="num">Net Saved</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </article>
 
-      <!-- Tab: Live Capabilities -->
-      <div id="tab-capabilities" class="tab-body hidden">
-        <div id="capabilities-content" class="capabilities-wrap">
-          <p class="muted">Loading live hardware &amp; backend status...</p>
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h3>When It's Invoked</h3>
+              <p class="panel-sub">UTC Day × Hour activity heatmap</p>
+            </div>
+            <span class="badge badge-muted" id="heatmap-peak-badge">Peak: —</span>
+          </div>
+          <div class="heatmap-stage" id="heatmap-container"></div>
+          <div class="heatmap-footer">
+            <span class="muted">Less</span>
+            <span class="heat-swatch lvl-0"></span>
+            <span class="heat-swatch lvl-1"></span>
+            <span class="heat-swatch lvl-2"></span>
+            <span class="heat-swatch lvl-3"></span>
+            <span class="heat-swatch lvl-4"></span>
+            <span class="muted">More calls</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- Diagnostics Row -->
+      <section class="three-col-grid">
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h3>Rework Diagnostics</h3>
+              <p class="panel-sub">Why calls triggered rework heuristics</p>
+            </div>
+          </div>
+          <div id="rework-list" class="diag-list"></div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h3>Errors &amp; Timeouts</h3>
+              <p class="panel-sub">Failure modes &amp; time lost</p>
+            </div>
+          </div>
+          <div id="error-list" class="diag-list"></div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h3>MCP Tools &amp; Skip Reasons</h3>
+              <p class="panel-sub">Invocations recorded via MCP &amp; skips</p>
+            </div>
+          </div>
+          <div id="tool-events-list" class="diag-list"></div>
+          <div id="skips-list" class="diag-list" style="margin-top:12px"></div>
+        </article>
+      </section>
+
+      <!-- Tabbed Inspector -->
+      <section class="panel explorer-panel">
+        <div class="panel-header explorer-header">
+          <div class="tab-pills" id="explorer-tabs" role="tablist">
+            <button class="tab-pill active" data-tab="calls" type="button">
+              Invocation Log <span class="tab-count" id="calls-count-badge">0</span>
+            </button>
+            <button class="tab-pill" data-tab="skips" type="button">
+              Skipped Delegations <span class="tab-count" id="skips-count-badge">0</span>
+            </button>
+            <button class="tab-pill" data-tab="sessions" type="button">
+              Telemetry Sessions <span class="tab-count" id="sessions-count-badge">0</span>
+            </button>
+            <button class="tab-pill" data-tab="capabilities" type="button">
+              Live Hardware &amp; Models
+            </button>
+          </div>
+
+          <div class="explorer-tools" id="calls-search-wrap">
+            <input
+              type="search"
+              id="calls-search"
+              class="input-text"
+              placeholder="Search instruction, file path, model, error, session..."
+              aria-label="Search invocations"
+            />
+          </div>
         </div>
-      </div>
-    </section>
+
+        <!-- Tab: Invocation Log -->
+        <div id="tab-calls" class="tab-body">
+          <div class="table-wrap">
+            <table class="data-table clickable-rows" id="calls-table">
+              <thead>
+                <tr>
+                  <th>Time (UTC)</th>
+                  <th>Model</th>
+                  <th>Task Tag</th>
+                  <th>Instruction / Files</th>
+                  <th>Flags</th>
+                  <th class="num">Tokens</th>
+                  <th class="num">Offload</th>
+                  <th class="num">TTFT / Lat</th>
+                  <th class="num">Tok/s</th>
+                  <th class="num">Net Saved</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="pagination-bar">
+            <span id="pagination-info" class="muted">Showing 0 of 0</span>
+            <div class="pagination-buttons">
+              <button id="btn-prev-page" class="btn btn-secondary compact" type="button">← Prev</button>
+              <button id="btn-next-page" class="btn btn-secondary compact" type="button">Next →</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab: Skipped Delegations -->
+        <div id="tab-skips" class="tab-body hidden">
+          <div class="table-wrap">
+            <table class="data-table" id="skips-table">
+              <thead>
+                <tr>
+                  <th>Time (UTC)</th>
+                  <th>Session</th>
+                  <th>Reason</th>
+                  <th>Task Tag</th>
+                  <th>Candidate Files</th>
+                  <th>Explanation / Note</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab: Sessions -->
+        <div id="tab-sessions" class="tab-body hidden">
+          <div class="table-wrap">
+            <table class="data-table" id="sessions-table">
+              <thead>
+                <tr>
+                  <th>Session ID</th>
+                  <th>Last Activity (UTC)</th>
+                  <th class="num">Duration</th>
+                  <th class="num">Calls</th>
+                  <th class="num">Rework</th>
+                  <th class="num">Tokens</th>
+                  <th class="num">Local Read</th>
+                  <th class="num">Net Saved</th>
+                  <th>Models / Tags</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab: Live Capabilities -->
+        <div id="tab-capabilities" class="tab-body hidden">
+          <div id="capabilities-content" class="capabilities-wrap">
+            <p class="muted">Loading live hardware &amp; backend status...</p>
+          </div>
+        </div>
+      </section>
+    </div>
 
     <footer class="app-footer">
       <span id="last-updated-label">Last updated: —</span>
-      <span>subcortex-mcp · Zero-dependency local telemetry dashboard</span>
+      <span>subcortex-mcp · Local Outcome Ledger &amp; Telemetry</span>
     </footer>
   </div>
 

@@ -149,14 +149,16 @@ def _truth_pairs(t: dict[str, list[str]]) -> set[tuple[str, str]]:
 def _local(prs: list[str]):
     def run(lm: Local) -> dict[str, Any]:
         out: dict[str, list[str]] = {}
-        schema = {"type": "object", "properties": {"violations": {"type": "array", "items": {
-            "type": "string", "enum": ["SEC-001", "SEC-002", "PII-001", "TST-001", "LIC-001", "ERR-001"]}}},
-            "required": ["violations"]}
+        checklist = lm.path("REVIEW_CHECKLIST.md")
         for pr in prs:
-            res = lm.ask_json([lm.path("REVIEW_CHECKLIST.md"), lm.path(f"prs/{pr}.diff")],
-                              "The first file is a review checklist. The second is one pull request diff. List the "
-                              "checklist rule ids this diff breaks (an empty list if none).", schema, 120, "review")
-            out[pr] = sorted({str(x).upper() for x in (res or {}).get("violations") or []})
+            res = lm.ask(
+                [checklist, lm.path(f"prs/{pr}.diff")],
+                "Screen this pull request diff against every rule in REVIEW_CHECKLIST.md.",
+                {"audit": {"rules": checklist}},
+                task_class="review",
+            )
+            violated = ((res.get("result") or {}).get("violated") or []) if res.get("status") == "ok" else []
+            out[pr] = sorted({str(x).upper() for x in violated})
         return {"violations": out}
     return run
 

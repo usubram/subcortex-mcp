@@ -109,38 +109,16 @@ def _local_index(lm: Local) -> str:
 
 
 def _local_locate(lm: Local) -> dict[str, Any]:
-    index = _local_index(lm)
-    chunks = [index[i:i + 24000] for i in range(0, len(index), 24000)]
-    paths = [lm.write(f"index_{i}.txt", c) for i, c in enumerate(chunks)]
-    answers = {}
-    schema = {"type": "object", "properties": {"candidates": {"type": "array", "items": {
-        "type": "object", "properties": {"file": {"type": "string"}, "function": {"type": "string"}},
-        "required": ["file", "function"]}}}, "required": ["candidates"]}
-    pick = {"type": "object", "properties": {"file": {"type": "string"}, "function": {"type": "string"}},
-            "required": ["file", "function"]}
-    for q, (question, _, _) in LOCATE.items():
-        cands = []
-        for p in paths:
-            res = lm.ask_json([p], f"This is an index of a codebase (file:line name - docstring). Question: {question} "
-                              "List up to 3 candidate functions (file and name) from this index.", schema, 250,
-                              "explore_locate")
-            cands += (res or {}).get("candidates") or []
-        # send the candidate functions themselves (path#symbol slices), not whole files
-        refs = []
-        for c in cands:
-            f, fn = str(c.get("file", "")).split(":")[0], str(c.get("function", "")).split(".")[-1].split("(")[0]
-            ref = f"{lm.path(f)}#{fn}"
-            if f and fn and (lm.workdir / f).exists() and ref not in refs:
-                refs.append(ref)
-        refs = refs[:4]
-        if refs:
-            res = lm.ask_json(refs, f"These are candidate functions. Question: {question} Answer with the file "
-                              "and the function name of the one that does it.", pick, 120, "explore_locate")
-            if res:
-                answers[q] = res
-        if q not in answers and cands:
-            answers[q] = cands[0]
-    return {"answers": answers}
+    py_files = [str(p) for p in sorted((lm.workdir / "subcortex").rglob("*.py"))]
+    qs = {q: text for q, (text, _, _) in LOCATE.items()}
+    res = lm.ask(
+        py_files,
+        "Locate the exact function or method in the codebase that implements each behaviour.",
+        {"locate": {"questions": qs}},
+        task_class="code_location",
+    )
+    ans = ((res.get("result") or {}).get("answers") or {}) if res.get("status") == "ok" else {}
+    return {"answers": {q: {"file": a.get("file", ""), "function": a.get("function", "")} for q, a in ans.items()}}
 
 
 def _local_env(lm: Local) -> dict[str, Any]:

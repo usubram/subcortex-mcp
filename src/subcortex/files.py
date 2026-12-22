@@ -43,14 +43,36 @@ def _assert_in_sandbox(candidate: Path, allowed_dirs: list[Path], display_label:
     )
 
 
-def _split_path_and_lines(raw_path: str, base_dir: Path) -> tuple[str, int | None, int | None]:
+def _resolve_relative(
+    candidate: Path, base_dir: Path, normalized_roots: list[Path]
+) -> Path:
+    """Resolve a relative path against base_dir first, falling back to allowed roots if not found.
+
+    Handles MCP clients (such as Antigravity plugins) whose subprocess cwd is a nested directory
+    inside an allowed root rather than the workspace root itself.
+    """
+    if candidate.is_absolute():
+        return candidate
+    primary = base_dir / candidate
+    if primary.exists():
+        return primary
+    for root in normalized_roots:
+        if root == base_dir:
+            continue
+        alt = root / candidate
+        if alt.exists():
+            return alt
+    return primary
+
+
+def _split_path_and_lines(
+    raw_path: str, base_dir: Path, normalized_roots: list[Path] | None = None
+) -> tuple[str, int | None, int | None]:
     """Parse optional ':start-end' or ':line' suffix if the literal file does not exist."""
     if _has_glob(raw_path):
         return raw_path, None, None
     # Check if the literal path already exists (e.g. filename containing ':').
-    literal = Path(raw_path).expanduser()
-    if not literal.is_absolute():
-        literal = base_dir / literal
+    literal = _resolve_relative(Path(raw_path).expanduser(), base_dir, normalized_roots or [])
     if literal.exists():
         return raw_path, None, None
 
@@ -172,7 +194,7 @@ def load_files_from_specs(
     allowed_dirs: list[Path],
     max_file_bytes: int = 512 * 1024,
     max_total_bytes: int = 2 * 1024 * 1024,
-    max_glob_files: int = 50,
+    max_glob_files: int = 250,
 ) -> LoadedFilesResult:
     """Resolve, sandbox-check, and read pass-by-reference file specifications from disk."""
     result = LoadedFilesResult()
@@ -189,7 +211,7 @@ def load_files_from_specs(
             raw_str = item.strip()
             if not raw_str:
                 continue
-            path_part, start_line, end_line = _split_path_and_lines(raw_str, base_dir)
+            path_part, start_line, end_line = _split_path_and_lines(raw_str, base_dir, normalized_roots)
             spec: dict[str, Any] = {
                 "path": path_part,
                 "start_line": start_line,
@@ -226,41 +248,46 @@ def load_files_from_specs(
             pattern_str = raw_path.strip()
 
         if pattern_str is not None:
-            # Expand glob securely
+            # Expand glob securely; for relative globs, try base_dir first then other allowed roots.
             pat_path = Path(pattern_str).expanduser()
-            if not pat_path.is_absolute():
-                full_pattern = str(base_dir / pat_path)
-            else:
-                full_pattern = str(pat_path)
-
-            # Verify static prefix of an absolute glob stays within sandbox
-            static_parts: list[str] = []
-            for part in Path(full_pattern).parts:
-                if _has_glob(part):
-                    break
-                static_parts.append(part)
-            if static_parts:
-                static_prefix = Path(*static_parts)
-                if static_prefix.exists():
-                    _assert_in_sandbox(static_prefix, normalized_roots, pattern_str)
-
-            matched_raw = sorted(globlib.glob(full_pattern, recursive=True))
+            candidate_patterns = (
+                [str(pat_path)]
+                if pat_path.is_absolute()
+                else [str(base_dir / pat_path)]
+                + [str(r / pat_path) for r in normalized_roots if r != base_dir]
+            )
             matched_files: list[Path] = []
-            for m in matched_raw:
-                mp = Path(m)
-                if not mp.is_file():
-                    continue
-                try:
-                    real_m = _assert_in_sandbox(mp, normalized_roots, m)
-                except PathSandboxError:
-                    result.warnings.append(
-                        f"Skipped glob match outside allowed directories for pattern '{pattern_str}'."
-                    )
-                    continue
-                matched_files.append(real_m)
+            for full_pattern in candidate_patterns:
+                static_parts: list[str] = []
+                for part in Path(full_pattern).parts:
+                    if _has_glob(part):
+                        break
+                    static_parts.append(part)
+                if static_parts:
+                    static_prefix = Path(*static_parts)
+                    if static_prefix.exists():
+                        _assert_in_sandbox(static_prefix, normalized_roots, pattern_str)
+
+                matched_raw = sorted(globlib.glob(full_pattern, recursive=True))
+                for m in matched_raw:
+                    mp = Path(m)
+                    if not mp.is_file():
+                        continue
+                    try:
+                        real_m = _assert_in_sandbox(mp, normalized_roots, m)
+                    except PathSandboxError:
+                        result.warnings.append(
+                            f"Skipped glob match outside allowed directories for pattern '{pattern_str}'."
+                        )
+                        continue
+                    matched_files.append(real_m)
+                if matched_files:
+                    break
 
             if not matched_files:
-                result.warnings.append(f"Glob pattern '{pattern_str}' matched no readable files.")
+                result.warnings.append(
+                    f"Glob pattern '{pattern_str}' matched no readable files (searched under {base_dir})."
+                )
                 continue
 
             cap = max_glob_files
@@ -305,9 +332,7 @@ def load_files_from_specs(
             raise FileReadError("file_paths object entry must provide 'path' or 'glob'.")
 
         clean_path = raw_path.strip()
-        candidate = Path(clean_path).expanduser()
-        if not candidate.is_absolute():
-            candidate = base_dir / candidate
+        candidate = _resolve_relative(Path(clean_path).expanduser(), base_dir, normalized_roots)
 
         resolved = _assert_in_sandbox(candidate, normalized_roots, clean_path)
         disp = _display_path(resolved, base_dir, normalized_roots)

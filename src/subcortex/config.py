@@ -167,7 +167,7 @@ class SubcortexConfig:
     allowed_dirs: list[Path] = field(default_factory=list)
     max_file_bytes: int = 512 * 1024  # 512 KiB
     max_total_bytes: int = 2 * 1024 * 1024  # 2 MiB
-    max_glob_files: int = 50
+    max_glob_files: int = 250
     context_utilization_limit: float = 0.90
 
     # Paths & Telemetry
@@ -395,7 +395,7 @@ def load_config(
     )
     max_glob_files = max(
         1,
-        _parse_int(pick("SUBCORTEX_MAX_GLOB_FILES", sec_security, "max_glob_files", 50), 50),
+        _parse_int(pick("SUBCORTEX_MAX_GLOB_FILES", sec_security, "max_glob_files", 250), 250),
     )
     context_utilization_limit = min(
         1.0,

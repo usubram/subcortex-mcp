@@ -36,7 +36,7 @@ max_file_bytes = 524288
 # Maximum combined bytes read across all files in one call (default 2 MiB)
 max_total_bytes = 2097152
 # Maximum files expanded by glob patterns in a single call
-max_glob_files = 50
+max_glob_files = 250
 # Pre-flight context budget threshold (fail fast if prompt + max_tokens exceeds this fraction of effective_context_length)
 context_utilization_limit = 0.90
 
@@ -54,6 +54,15 @@ rework_window_seconds = 300
 rolling_perf_window = 20
 # Latency threshold (seconds) above which a call is flagged as cache_ttl_risk (default 180s vs 5m cloud cache TTL)
 cache_ttl_risk_seconds = 180.0
+
+[telemetry_export]
+# Fleet telemetry files for device management to collect (docs/TELEMETRY.md). An org sets this
+# in a managed file instead, where it cannot be turned off; here it is the developer's choice.
+# enabled = false
+# dir = "~/.local/share/subcortex/telemetry-export"
+# salt = ""            # empty: a random salt per install (pseudonyms do not join across machines)
+# team = ""            # or SUBCORTEX_TEAM
+# interval_hours = 24
 
 [ledger]
 # Phase 0 outcome ledger (`subcortex ledger`). Env overrides: SUBCORTEX_<KEY in upper case>.

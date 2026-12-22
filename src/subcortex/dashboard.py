@@ -195,6 +195,48 @@ def handle_dashboard_get(
         caps = service.inventory()
         return _json_response(200, caps)
 
+    if clean_path == "/api/ledger":
+        from subcortex.ledger import GROUP_BY, WINDOW_SECONDS, build_ledger_report
+
+        raw_window = _first_param(qs, "window") or _first_param(qs, "period") or "7d"
+        if raw_window not in WINDOW_SECONDS:
+            return _json_response(400, {"error": f"Invalid window: {raw_window}"})
+        by = _first_param(qs, "by")
+        if by is not None and by not in GROUP_BY:
+            return _json_response(400, {"error": f"Invalid group by: {by}"})
+        session_id = _first_param(qs, "session_id")
+        include_calls = _bool_param(qs, "include_calls")
+        report = build_ledger_report(
+            service.telemetry,
+            service.config,
+            window=raw_window,
+            by=by,
+            client_session_id=session_id,
+            include_calls=include_calls,
+        )
+        report["holdout_rate"] = service.config.holdout_rate
+        return _json_response(200, report)
+
+    if clean_path == "/api/outcomes":
+        from subcortex.ledger import WINDOW_SECONDS
+        from subcortex.outcomes import MIN_SESSIONS_PER_ARM, build_outcomes_report
+
+        raw_window = _first_param(qs, "window") or _first_param(qs, "period") or "30d"
+        if raw_window not in WINDOW_SECONDS:
+            return _json_response(400, {"error": f"Invalid window: {raw_window}"})
+        outcome = _first_param(qs, "outcome", "commits") or "commits"
+        if outcome not in {"commits", "commits_and_prs"}:
+            return _json_response(400, {"error": f"Invalid outcome: {outcome}"})
+        report = build_outcomes_report(
+            service.telemetry,
+            service.config,
+            window=raw_window,
+            outcome=outcome,
+        )
+        report["holdout_rate"] = service.config.holdout_rate
+        report["min_sessions_per_arm"] = MIN_SESSIONS_PER_ARM
+        return _json_response(200, report)
+
     if clean_path == "/api/export.csv":
         period = _first_param(qs, "period", "all") or "all"
         try:
@@ -244,10 +286,28 @@ def handle_dashboard_get(
                 limit=5000,
                 offset=0,
             )
+            from subcortex.ledger import WINDOW_SECONDS, build_ledger_report
+            from subcortex.outcomes import build_outcomes_report
+
+            ledger_win = period if period in WINDOW_SECONDS else "all"
+            ledger = build_ledger_report(
+                service.telemetry,
+                service.config,
+                window=ledger_win,
+                by="task_class",
+                client_session_id=_first_param(qs, "session_id"),
+            )
+            outcomes = build_outcomes_report(
+                service.telemetry,
+                service.config,
+                window=ledger_win,
+            )
         except ValueError as exc:
             return _json_response(400, {"error": str(exc)})
         export_payload = {
             "analytics": analytics,
+            "ledger": ledger,
+            "outcomes": outcomes,
             "calls": calls["items"],
             "total_calls_matching": calls["total"],
         }

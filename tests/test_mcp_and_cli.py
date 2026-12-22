@@ -133,9 +133,9 @@ class EndToEndMCPAndCLITests(unittest.TestCase):
 
         # 2. tools/list -> generic execution + skip-logging tools
         tools = responses[2]["result"]["tools"]
-        self.assertEqual([t["name"] for t in tools], ["capabilities", "ask", "feedback", "stats"])
+        self.assertEqual([t["name"] for t in tools], ["capabilities", "ask", "edit", "feedback", "stats"])
         self.assertEqual([t["name"] for t in tools if t.get("_meta", {}).get("anthropic/alwaysLoad")],
-                         ["ask", "feedback"])
+                         ["ask", "edit", "feedback"])
         self.assertLess(len(init_res["instructions"]), 4096)
         # measured accuracy rides in the instructions, so agents need no `capabilities` call
         self.assertIn("measured accuracy", init_res["instructions"].lower())

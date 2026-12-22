@@ -150,9 +150,9 @@ def build_capabilities(service: SubcortexService) -> dict[str, Any]:
             "max_input_tokens": max_input,
             "roots": inv["sandbox"]["allowed_dirs"],
         },
-        "ask_outputs": [*ASK_OUTPUT_MODES, "json_schema", "fields"],
+        "ask_outputs": [*ASK_OUTPUT_MODES, "json_schema", "fields", "classify", "audit", "locate"],
         "slicer": {"tree_sitter": ts_langs, "ast": ["python"] if "python" not in ts_langs else []},
-        "verify_profiles": [],  # the `edit` write path is not built yet
+        "verify_profiles": ["syntax", "command"],
         "evidence": evidence,
         "measured": measured,
         "envelope": envelope,
